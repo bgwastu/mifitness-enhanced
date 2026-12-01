@@ -10,14 +10,27 @@ android {
         applicationId "net.wastu.mifitness.enhanced"
         minSdk 26
         targetSdk 34
-        versionCode 3
-        versionName "2.1.0"
+        versionCode 4
+        versionName "2.2.0"
+    }
+
+    // Release key comes from env vars (CI secrets or local); falls back to the debug key.
+    def keystore = System.getenv("RELEASE_KEYSTORE")
+    signingConfigs {
+        release {
+            if (keystore) {
+                storeFile file(keystore)
+                storePassword System.getenv("RELEASE_KEYSTORE_PASSWORD")
+                keyAlias "release"
+                keyPassword System.getenv("RELEASE_KEYSTORE_PASSWORD")
+            }
+        }
     }
 
     buildTypes {
         release {
             minifyEnabled false
-            signingConfig signingConfigs.debug
+            signingConfig keystore ? signingConfigs.release : signingConfigs.debug
         }
     }
 

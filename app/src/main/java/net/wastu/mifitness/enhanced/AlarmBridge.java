@@ -15,7 +15,6 @@ import android.os.Parcelable;
 import android.service.notification.NotificationListenerService;
 import android.service.notification.StatusBarNotification;
 
-import java.lang.reflect.Field;
 import java.util.Locale;
 
 import de.robv.android.xposed.XC_MethodHook;
@@ -43,6 +42,7 @@ final class AlarmBridge {
     private static ClassLoader classLoader;
     private static Object alarmService;
     private static boolean binding;
+    private static boolean bound;
     private static Runnable pendingAlert;
 
     // State of the currently ringing clock alarm; only touched on the main thread
@@ -59,6 +59,35 @@ final class AlarmBridge {
         if (serviceClass == null) {
             XposedBridge.log(TAG + ALARM_SERVICE_CLASS + " not found, alarm bridge disabled");
             return;
+        }
+        try {
+            // Capture the service instance directly. Binding can't hand it to us on non-Xiaomi ROMs:
+            // AlarmConsoleService.onBind returns null unless RomUtils.isXiaomi(), so onServiceConnected
+            // never fires there. The binding still creates the service and keeps it alive.
+            XposedHelpers.findAndHookMethod(serviceClass, "onCreate", new XC_MethodHook() {
+                @Override
+                protected void afterHookedMethod(MethodHookParam param) {
+                    alarmService = param.thisObject;
+                    XposedBridge.log(TAG + "AlarmConsoleService created");
+                }
+            });
+        } catch (Throwable t) {
+            XposedBridge.log(TAG + "Error hooking " + ALARM_SERVICE_CLASS + ".onCreate: " + t);
+        }
+        try {
+            // AlarmConsoleService doesn't override onDestroy, so hook the framework method and filter
+            XposedHelpers.findAndHookMethod(android.app.Service.class, "onDestroy", new XC_MethodHook() {
+                @Override
+                protected void afterHookedMethod(MethodHookParam param) {
+                    if (alarmService != null && alarmService == param.thisObject) {
+                        alarmService = null;
+                        bound = false;
+                        XposedBridge.log(TAG + "AlarmConsoleService destroyed");
+                    }
+                }
+            });
+        } catch (Throwable t) {
+            XposedBridge.log(TAG + "Error hooking Service.onDestroy: " + t);
         }
         try {
             // Band dismiss/snooze arrives as Companion.dismissAlarm -> startService(alarm_id, snooze)
@@ -170,6 +199,7 @@ final class AlarmBridge {
             Object consoleAlarm = newConsoleAlarm(id, when, label);
             XposedHelpers.setIntField(alarmService, "mAlarmId", id);
             XposedHelpers.callMethod(alarmService, "alert", consoleAlarm);
+            XposedBridge.log(TAG + "Alerted band alarm " + id);
         } catch (Throwable t) {
             XposedBridge.log(TAG + "Failed to alert band: " + t);
         }
@@ -204,58 +234,78 @@ final class AlarmBridge {
         }
     }
 
-    /** Binds (in-process) to AlarmConsoleService once and keeps it bound so its instance stays alive. */
+    /**
+     * Binds (in-process) to AlarmConsoleService once and keeps the binding so the service stays alive
+     * (otherwise its own onStartCommand -> stopSelf() would destroy it). The instance itself comes from
+     * the onCreate hook, because onBind returns null on non-Xiaomi ROMs.
+     */
     private static void withAlarmService(Context context, Runnable task) {
+        if (!bound && !binding) {
+            bind(context);
+        }
         if (alarmService != null) {
             task.run();
             return;
         }
         pendingAlert = task;
-        if (binding) {
-            return;
-        }
+    }
+
+    private static void bind(Context context) {
         binding = true;
         Intent intent = new Intent().setComponent(new ComponentName(context.getPackageName(), ALARM_SERVICE_CLASS));
-        boolean ok = context.bindService(intent, new ServiceConnection() {
-            @Override
-            public void onServiceConnected(ComponentName name, IBinder binder) {
-                try {
-                    alarmService = outerInstance(binder);
-                    XposedBridge.log(TAG + "Bound to AlarmConsoleService");
-                } catch (Throwable t) {
-                    XposedBridge.log(TAG + "Could not resolve AlarmConsoleService instance: " + t);
+        boolean ok;
+        try {
+            ok = context.bindService(intent, new ServiceConnection() {
+                @Override
+                public void onServiceConnected(ComponentName name, IBinder binder) {
+                    onBound("connected");
                 }
-                binding = false;
-                Runnable task = pendingAlert;
-                pendingAlert = null;
-                if (task != null && alarmService != null) {
-                    task.run();
-                }
-            }
 
-            @Override
-            public void onServiceDisconnected(ComponentName name) {
-                alarmService = null;
-            }
-        }, Context.BIND_AUTO_CREATE);
+                // API 28+: delivered instead of onServiceConnected when onBind returns null (non-Xiaomi ROMs)
+                @Override
+                public void onNullBinding(ComponentName name) {
+                    onBound("null binding");
+                }
+
+                @Override
+                public void onServiceDisconnected(ComponentName name) {
+                    XposedBridge.log(TAG + "AlarmConsoleService disconnected");
+                }
+
+                @Override
+                public void onBindingDied(ComponentName name) {
+                    XposedBridge.log(TAG + "AlarmConsoleService binding died");
+                    bound = false;
+                    try {
+                        context.unbindService(this);
+                    } catch (Throwable ignored) {
+                    }
+                }
+            }, Context.BIND_AUTO_CREATE);
+        } catch (Throwable t) {
+            XposedBridge.log(TAG + "bindService threw: " + t);
+            ok = false;
+        }
         if (!ok) {
             binding = false;
             XposedBridge.log(TAG + "bindService to AlarmConsoleService failed");
         }
     }
 
-    /** The binder is AlarmConsoleService's anonymous mBinder; its synthetic this$0 is the service. */
-    private static Object outerInstance(IBinder binder) throws Exception {
-        Class<?> serviceClass = XposedHelpers.findClass(ALARM_SERVICE_CLASS, classLoader);
-        for (Class<?> c = binder.getClass(); c != null; c = c.getSuperclass()) {
-            for (Field f : c.getDeclaredFields()) {
-                if (serviceClass.isAssignableFrom(f.getType())) {
-                    f.setAccessible(true);
-                    return f.get(binder);
-                }
-            }
+    private static void onBound(String how) {
+        binding = false;
+        bound = true;
+        XposedBridge.log(TAG + "Bound to AlarmConsoleService (" + how + "), instance=" + (alarmService != null));
+        Runnable task = pendingAlert;
+        pendingAlert = null;
+        if (task == null) {
+            return;
         }
-        throw new IllegalStateException("no outer AlarmConsoleService field on " + binder.getClass());
+        if (alarmService != null) {
+            task.run();
+        } else {
+            XposedBridge.log(TAG + "AlarmConsoleService instance not captured, dropping alert");
+        }
     }
 
     /**
