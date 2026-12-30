@@ -83,12 +83,22 @@ final class MapRenderer {
         tileStore.setCacheDir(dir);
     }
 
-    byte[] render(AnchorMath.Anchor anchor, double[] flatLatLng) {
+    static final class RenderResult {
+        final byte[] jpeg;
+        final boolean hasTiles;
+
+        RenderResult(byte[] jpeg, boolean hasTiles) {
+            this.jpeg = jpeg;
+            this.hasTiles = hasTiles;
+        }
+    }
+
+    RenderResult render(AnchorMath.Anchor anchor, double[] flatLatLng, Runnable onTileReady) {
         Bitmap bmp = Bitmap.createBitmap(AnchorMath.IMG_W, AnchorMath.IMG_H, Bitmap.Config.ARGB_8888);
         Canvas c = new Canvas(bmp);
         c.drawColor(BG_COLOR);
 
-        List<TilePlacement> tiles = loadTilesForViewport(anchor);
+        List<TilePlacement> tiles = loadTilesForViewport(anchor, onTileReady);
         if (tiles.isEmpty()) {
             drawFallbackGrid(c);
         } else {
@@ -109,10 +119,10 @@ final class MapRenderer {
             jpg = compress(bmp, JPEG_QUALITY_LOW);
         }
         bmp.recycle();
-        return jpg;
+        return new RenderResult(jpg, !tiles.isEmpty());
     }
 
-    private List<TilePlacement> loadTilesForViewport(AnchorMath.Anchor a) {
+    private List<TilePlacement> loadTilesForViewport(AnchorMath.Anchor a, Runnable onTileReady) {
         double[] cLat = new double[4];
         double[] cLng = new double[4];
         int[][] corners = {{0, 0}, {AnchorMath.IMG_W, 0}, {0, AnchorMath.IMG_H}, {AnchorMath.IMG_W, AnchorMath.IMG_H}};
@@ -140,7 +150,7 @@ final class MapRenderer {
         List<TilePlacement> out = new ArrayList<>();
         for (int ty = minY; ty <= maxY; ty++) {
             for (int tx = minX; tx <= maxX; tx++) {
-                MvtDecoder.TileData td = tileStore.getTile(MapTileStore.ZOOM, tx, ty);
+                MvtDecoder.TileData td = tileStore.getTileFast(MapTileStore.ZOOM, tx, ty, onTileReady);
                 if (td == null) continue;
                 Matrix mat = buildTileMatrix(a, MapTileStore.ZOOM, tx, ty, td.extent);
                 out.add(new TilePlacement(td, mat));

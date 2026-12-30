@@ -1,11 +1,12 @@
-// Pure math matching map-companion AnchorMath.java and TanDuy274/BandNav anchor.js.
+// Pure math matching AnchorMath.java for the 212x360 G-Navigation map viewport above the 196px dock.
 export const M_PER_DEG = 111320
 export const IMG_W = 212
 export const IMG_H = 720
-export const VIEW_H = 400
+export const VIEW_H = 360
+export const DOCK_TOP = 324
 export const RX0 = 106
 export const RY0 = 590
-export const ARROW_Y = 270
+export const ARROW_Y = 232
 export const ARROW_X_MIN = 30
 export const ARROW_X_MAX = 182
 export const NEW_Y_MARGIN = 20
@@ -56,7 +57,7 @@ export function needNew(x, y, angle) {
 export function arrowBox(x, y, top, size) {
   const h = size / 2
   const cx = Math.min(Math.max(x, ARROW_X_MIN), ARROW_X_MAX)
-  const cy = Math.min(Math.max(y + top, h), VIEW_H - h)
+  const cy = Math.min(Math.max(y + top, h), DOCK_TOP - h)
   return { left: Math.round(cx - h), top: Math.round(cy - h) }
 }
 

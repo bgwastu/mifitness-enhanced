@@ -12,6 +12,10 @@ import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.Icon;
+import android.hardware.Sensor;
+import android.hardware.SensorEvent;
+import android.hardware.SensorEventListener;
+import android.hardware.SensorManager;
 import android.os.Binder;
 import android.os.Build;
 import android.os.Bundle;
@@ -20,6 +24,8 @@ import android.os.Looper;
 import android.service.notification.NotificationListenerService;
 import android.service.notification.StatusBarNotification;
 import android.text.format.DateFormat;
+import android.view.Surface;
+import android.view.WindowManager;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -67,10 +73,12 @@ final class NavigationBridge {
     private static final long MIN_GAP_MS = 1_500L;
     private static final long ACTIVE_WINDOW_MS = 30_000L;
     private static final long WEAR_FRESH_MS = 15_000L;
-    private static final long POS_MIN_GAP_MS = 850L;
+    private static final long POS_MIN_GAP_MS = 450L;
     private static final long IMG_TIMEOUT_MS = 10_000L;
     private static final long TRIP_STALE_MS = 45_000L;
     private static final long TRIP_WATCHDOG_INTERVAL_MS = 5_000L;
+    private static final double COMPASS_SPEED_CUTOFF_MPS = 2.2;
+    private static final double COMPASS_PUSH_DEG = 12.0;
 
     private static final Pattern LEADING_DISTANCE = Pattern.compile(
             "^\\s*\\d+(?:[.,]\\d+)?\\s*(?:m|km|ft|mi|yd)\\b\\s*[\\u00b7,\\-\\u2013]?",
@@ -126,13 +134,67 @@ final class NavigationBridge {
 
     private static double[] currentRoute;
     private static boolean routeDirty;
-    private static double lastLat, lastLng, lastBrg, lastSpd;
+    private static double lastLat, lastLng, lastBrg, lastSpd, lastGpsBrg;
     private static boolean hasLastLoc;
     private static boolean bandReady;
+    private static boolean lastFrameHadTiles;
+    private static boolean refreshWhenIdle;
     private static long activeImgId = -1L;
     private static long activeImgStartedAt;
     private static int activeImgInFlight;
     private static final ArrayDeque<String> pendingChunks = new ArrayDeque<>();
+
+    private static SensorManager sensorManager;
+    private static boolean compassActive;
+    private static boolean hasCompass;
+    private static double compassAzimuth;
+    private static double compassSin;
+    private static double compassCos;
+    private static double lastSentCompass = -999.0;
+    private static final float[] ROT_MAT = new float[9];
+    private static final float[] REMAP_MAT = new float[9];
+    private static final float[] ORIENT = new float[3];
+    private static final SensorEventListener COMPASS_LISTENER = new SensorEventListener() {
+        @Override
+        public void onSensorChanged(SensorEvent event) {
+            if (event.sensor.getType() != Sensor.TYPE_ROTATION_VECTOR) return;
+            SensorManager.getRotationMatrixFromVector(ROT_MAT, event.values);
+            int rot = currentDisplayRotation();
+            int ax = SensorManager.AXIS_X, ay = SensorManager.AXIS_Y;
+            if (rot == Surface.ROTATION_90) { ax = SensorManager.AXIS_Y; ay = SensorManager.AXIS_MINUS_X; }
+            else if (rot == Surface.ROTATION_180) { ax = SensorManager.AXIS_MINUS_X; ay = SensorManager.AXIS_MINUS_Y; }
+            else if (rot == Surface.ROTATION_270) { ax = SensorManager.AXIS_MINUS_Y; ay = SensorManager.AXIS_X; }
+            SensorManager.remapCoordinateSystem(ROT_MAT, ax, ay, REMAP_MAT);
+            SensorManager.getOrientation(REMAP_MAT, ORIENT);
+            double deg = AnchorMath.normAngle(Math.toDegrees(ORIENT[0]));
+            double rad = Math.toRadians(deg);
+            if (!hasCompass) {
+                compassSin = Math.sin(rad);
+                compassCos = Math.cos(rad);
+                hasCompass = true;
+            } else {
+                // Smooth low-pass filter on the unit circle so 359 <-> 1 deg never jumps.
+                compassSin = compassSin * 0.72 + Math.sin(rad) * 0.28;
+                compassCos = compassCos * 0.72 + Math.cos(rad) * 0.28;
+            }
+            compassAzimuth = AnchorMath.normAngle(Math.toDegrees(Math.atan2(compassSin, compassCos)));
+            if (!bandReady || activeSessionId == null || !hasLastLoc) return;
+            if (lastSpd >= COMPASS_SPEED_CUTOFF_MPS) return;
+            lastBrg = compassAzimuth;
+            long now = System.currentTimeMillis();
+            if (Math.abs(AnchorMath.signedAngle(compassAzimuth - lastSentCompass)) >= COMPASS_PUSH_DEG
+                    && now - lastPosAt >= POS_MIN_GAP_MS) {
+                lastPosAt = now;
+                lastSentCompass = compassAzimuth;
+                sendJson(SparseMapProtocol.formatPosJson(lastLat, lastLng, lastBrg, lastSpd));
+                maybePushMap(false, "");
+            }
+        }
+
+        @Override
+        public void onAccuracyChanged(Sensor sensor, int accuracy) {
+        }
+    };
 
     private static final Runnable SEND_RUNNABLE = NavigationBridge::runScheduledSend;
     private static final Runnable TRIP_WATCHDOG = NavigationBridge::checkTripStale;
@@ -352,15 +414,18 @@ final class NavigationBridge {
                     lastLat = lat;
                     lastLng = lng;
                     if (Double.isFinite(brg) && !(brg == 0.0 && hasLastLoc && spd < 0.5)) {
-                        lastBrg = AnchorMath.normAngle(brg);
+                        lastGpsBrg = AnchorMath.normAngle(brg);
                     } else if (!hasLastLoc && currentRoute != null && currentRoute.length >= 4) {
-                        lastBrg = AnchorMath.bearingDeg(currentRoute[0], currentRoute[1], currentRoute[2], currentRoute[3]);
+                        lastGpsBrg = AnchorMath.bearingDeg(currentRoute[0], currentRoute[1], currentRoute[2], currentRoute[3]);
                     }
                     lastSpd = Double.isFinite(spd) ? Math.max(0.0, spd) : 0.0;
+                    // Follow user's phone orientation when standing/walking; road course when moving fast.
+                    lastBrg = (hasCompass && lastSpd < COMPASS_SPEED_CUTOFF_MPS) ? compassAzimuth : lastGpsBrg;
                     hasLastLoc = true;
                     if (bandReady) {
                         if (now - lastPosAt >= POS_MIN_GAP_MS) {
                             lastPosAt = now;
+                            lastSentCompass = lastBrg;
                             sendJson(SparseMapProtocol.formatPosJson(lastLat, lastLng, lastBrg, lastSpd));
                         }
                         maybePushMap(false, "");
@@ -459,11 +524,14 @@ final class NavigationBridge {
         pendingVibCue = "";
         pendingChunks.clear();
         bandReady = false;
+        lastFrameHadTiles = false;
+        refreshWhenIdle = false;
         activeImgId = -1L;
         activeImgStartedAt = 0L;
         activeImgInFlight = 0;
         MAP_PROTO.resetSession();
         lastTripSignalAt = System.currentTimeMillis();
+        startCompass();
         MAIN.removeCallbacks(TRIP_WATCHDOG);
         MAIN.postDelayed(TRIP_WATCHDOG, TRIP_WATCHDOG_INTERVAL_MS);
         pendingLaunch = shouldAutoLaunch(sessionId);
@@ -483,6 +551,7 @@ final class NavigationBridge {
 
     private static void endSession() {
         MAIN.removeCallbacks(TRIP_WATCHDOG);
+        stopCompass();
         clearLaunchedSession();
         activeSessionId = null;
         activeNotifKey = null;
@@ -524,6 +593,47 @@ final class NavigationBridge {
         return true;
     }
 
+    private static void startCompass() {
+        if (compassActive || appContext == null) return;
+        try {
+            if (sensorManager == null) {
+                sensorManager = (SensorManager) appContext.getSystemService(Context.SENSOR_SERVICE);
+            }
+            if (sensorManager == null) return;
+            Sensor rot = sensorManager.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR);
+            if (rot != null) {
+                sensorManager.registerListener(COMPASS_LISTENER, rot, SensorManager.SENSOR_DELAY_UI, MAIN);
+                compassActive = true;
+            }
+        } catch (Throwable t) {
+            XposedCtx.logErr(TAG, "Compass start failed", t);
+        }
+    }
+
+    private static void stopCompass() {
+        if (!compassActive || sensorManager == null) return;
+        try {
+            sensorManager.unregisterListener(COMPASS_LISTENER);
+        } catch (Throwable ignored) {
+        }
+        compassActive = false;
+        hasCompass = false;
+        lastSentCompass = -999.0;
+    }
+
+    @SuppressWarnings("deprecation")
+    private static int currentDisplayRotation() {
+        try {
+            if (appContext == null) return Surface.ROTATION_0;
+            WindowManager wm = (WindowManager) appContext.getSystemService(Context.WINDOW_SERVICE);
+            if (wm != null && wm.getDefaultDisplay() != null) {
+                return wm.getDefaultDisplay().getRotation();
+            }
+        } catch (Throwable ignored) {
+        }
+        return Surface.ROTATION_0;
+    }
+
     private static void maybeTriggerVibration(Step s) {
         if (s.maneuver == IconClassifier.Maneuver.UNKNOWN) {
             return;
@@ -533,23 +643,26 @@ final class NavigationBridge {
                 ? s.turnMeters <= NavConfig.CLOSE_METERS
                 : IconClassifier.isCloseDistance(s.distance, NavConfig.CLOSE_METERS);
         boolean fire = false;
+        String tag = "";
         if (!dkey.equals(lastVibKey)) {
             lastVibKey = dkey;
             lastCloseVibKey = null;
             fire = true;
+            tag = "step";
         } else if (closeNow && !dkey.equals(lastCloseVibKey)) {
             lastCloseVibKey = dkey;
             fire = true;
+            tag = "close<" + NavConfig.CLOSE_METERS + "m";
         }
         if (!fire) return;
-        if (sendNativeVibration(s.maneuver)) {
+        if (sendNativeVibration(s.maneuver, tag)) {
             pendingVibCue = "";
             return;
         }
         pendingVibCue = s.maneuver.cueCode;
     }
 
-    private static boolean sendNativeVibration(IconClassifier.Maneuver m) {
+    private static boolean sendNativeVibration(IconClassifier.Maneuver m, String reason) {
         if (xms == null || !xms.hasCoreClient() || cachedDid == null || cachedDid.isEmpty()) {
             return false;
         }
@@ -566,7 +679,7 @@ final class NavigationBridge {
                     Boolean.FALSE,
                     coreCallback,
                     5_000);
-            XposedCtx.log(TAG, "Sent 2/59 " + m.name() + " rc=" + rc);
+            XposedCtx.log(TAG, "Sent 2/59 " + m.name() + " (" + reason + ") rc=" + rc);
             return rc >= 0;
         } catch (Throwable t) {
             XposedCtx.logErr(TAG, "Native 2/59 call failed", t);
@@ -614,17 +727,23 @@ final class NavigationBridge {
                 sendJson("{\"t\":\"idle\"}");
                 return;
             }
+            boolean alreadySendingFirst = bandReady && activeImgId != -1L
+                    && (System.currentTimeMillis() - activeImgStartedAt < 2_500L);
             bandReady = true;
-            // Discard any stale in-flight map started before the band app opened.
-            activeImgId = -1L;
-            activeImgStartedAt = 0L;
-            activeImgInFlight = 0;
-            pendingChunks.clear();
             sendJson("{\"t\":\"welcome\"}");
             resetSendCache();
             sendClock();
             sendNow();
-            if (hasLastLoc && currentRoute != null) {
+            if (hasLastLoc) {
+                lastPosAt = System.currentTimeMillis();
+                lastSentCompass = lastBrg;
+                sendJson(SparseMapProtocol.formatPosJson(lastLat, lastLng, lastBrg, lastSpd));
+            }
+            if (!alreadySendingFirst && hasLastLoc && currentRoute != null) {
+                activeImgId = -1L;
+                activeImgStartedAt = 0L;
+                activeImgInFlight = 0;
+                pendingChunks.clear();
                 MAP_PROTO.resetSession();
                 maybePushMap(true, "none");
             }
@@ -653,6 +772,11 @@ final class NavigationBridge {
             activeImgStartedAt = 0L;
             activeImgInFlight = 0;
             pendingChunks.clear();
+            if ("imgok".equals(type) && refreshWhenIdle && bandReady && activeSessionId != null && hasLastLoc && currentRoute != null) {
+                refreshWhenIdle = false;
+                MAP_PROTO.resetSession();
+                maybePushMap(true, "none");
+            }
         }
     }
 
@@ -686,12 +810,22 @@ final class NavigationBridge {
         MAP_EXEC.execute(() -> {
             long t0 = System.currentTimeMillis();
             try {
-                byte[] jpg = MAP_RENDERER.render(anchor, routeCopy);
-                List<String> chunks = SparseMapProtocol.buildImageChunks(imgId, jpg, anchor);
+                MapRenderer.RenderResult res = MAP_RENDERER.render(anchor, routeCopy, () -> MAIN.post(() -> {
+                    if (bandReady && activeSessionId != null && hasLastLoc && currentRoute != null && !lastFrameHadTiles) {
+                        if (activeImgId != -1L) {
+                            refreshWhenIdle = true;
+                        } else {
+                            MAP_PROTO.resetSession();
+                            maybePushMap(true, "none");
+                        }
+                    }
+                }));
+                List<String> chunks = SparseMapProtocol.buildImageChunks(imgId, res.jpeg, anchor);
                 long dt = System.currentTimeMillis() - t0;
                 XposedCtx.log(TAG, "Rendered map id=" + imgId + " why=" + why
-                        + " jpg=" + jpg.length + "b chunks=" + chunks.size() + " in " + dt + "ms");
+                        + " tiles=" + res.hasTiles + " jpg=" + res.jpeg.length + "b chunks=" + chunks.size() + " in " + dt + "ms");
                 MAIN.post(() -> {
+                    lastFrameHadTiles = res.hasTiles;
                     if (activeImgId != imgId) return;
                     activeImgInFlight = 0;
                     pendingChunks.clear();

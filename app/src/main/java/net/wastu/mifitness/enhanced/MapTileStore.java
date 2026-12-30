@@ -11,14 +11,18 @@ import java.net.URL;
 import java.util.Arrays;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.zip.GZIPInputStream;
 
 /**
  * Fetches and caches OpenFreeMap z14 vector tiles (.pbf) directly inside Mi Fitness's cache dir.
- * Uses a 7-day disk TTL, 40-file cap, 12-tile memory LRU, and 30 s negative retry cooldown.
- * OpenFreeMap requires no API key; sends a unique User-Agent per ToS.
+ * Never blocks map rendering on HTTP: returns memory/disk hits immediately and downloads misses
+ * asynchronously on a 2-thread pool, firing onReady once ready so the map fills in streets fast.
  */
 final class MapTileStore {
 
@@ -29,10 +33,12 @@ final class MapTileStore {
     private static final int MEM_CACHE_MAX = 12;
     private static final int DISK_CACHE_MAX = 40;
     private static final long DISK_TTL_MS = 7L * 24L * 60L * 60L * 1000L;
-    private static final long FAIL_COOLDOWN_MS = 30_000L;
-    private static final int CONNECT_TIMEOUT_MS = 2_500;
-    private static final int READ_TIMEOUT_MS = 4_500;
+    private static final long FAIL_COOLDOWN_MS = 20_000L;
+    private static final int CONNECT_TIMEOUT_MS = 2_000;
+    private static final int READ_TIMEOUT_MS = 3_500;
     private static final int MAX_TILE_BYTES = 2 * 1024 * 1024;
+
+    private static final ExecutorService FETCH_EXEC = Executors.newFixedThreadPool(2);
 
     private volatile File cacheDir;
     private final LinkedHashMap<String, MvtDecoder.TileData> memCache =
@@ -42,6 +48,7 @@ final class MapTileStore {
                     return size() > MEM_CACHE_MAX;
                 }
             };
+    private final Set<String> inFlight = new HashSet<>();
     private final Map<String, Long> failUntil = new HashMap<>();
 
     void setCacheDir(File baseCacheDir) {
@@ -54,7 +61,8 @@ final class MapTileStore {
         cacheDir = dir;
     }
 
-    MvtDecoder.TileData getTile(int z, int x, int y) {
+    /** Returns cached tile immediately (0 ms network wait), or null while enqueueing async fetch. */
+    MvtDecoder.TileData getTileFast(int z, int x, int y, Runnable onReady) {
         int n = 1 << z;
         int wrappedX = ((x % n) + n) % n;
         if (y < 0 || y >= n) return null;
@@ -63,39 +71,56 @@ final class MapTileStore {
         synchronized (memCache) {
             MvtDecoder.TileData hit = memCache.get(key);
             if (hit != null) return hit;
-            Long cooldown = failUntil.get(key);
-            if (cooldown != null && System.currentTimeMillis() < cooldown) {
-                return null;
+        }
+
+        byte[] disk = readDisk(key);
+        if (disk != null) {
+            MvtDecoder.TileData decoded = decodeRaw(disk, z, wrappedX, y);
+            if (decoded != null) {
+                synchronized (memCache) {
+                    failUntil.remove(key);
+                    memCache.put(key, decoded);
+                }
+                return decoded;
             }
         }
 
-        byte[] raw = readDisk(key);
-        if (raw == null) {
-            raw = download(z, wrappedX, y);
-            if (raw != null) {
-                writeDisk(key, raw);
-            }
-        }
-        if (raw == null) {
-            synchronized (memCache) {
-                failUntil.put(key, System.currentTimeMillis() + FAIL_COOLDOWN_MS);
-            }
-            return null;
-        }
-        raw = maybeGunzip(raw);
-        if (raw == null) return null;
-        MvtDecoder.TileData decoded = MvtDecoder.decode(raw, z, wrappedX, y);
-        if (decoded == null) {
-            synchronized (memCache) {
-                failUntil.put(key, System.currentTimeMillis() + FAIL_COOLDOWN_MS);
-            }
-            return null;
-        }
         synchronized (memCache) {
-            failUntil.remove(key);
-            memCache.put(key, decoded);
+            if (inFlight.contains(key)) return null;
+            Long cooldown = failUntil.get(key);
+            if (cooldown != null && System.currentTimeMillis() < cooldown) return null;
+            inFlight.add(key);
         }
-        return decoded;
+
+        FETCH_EXEC.execute(() -> {
+            boolean ok = false;
+            try {
+                byte[] raw = download(z, wrappedX, y);
+                if (raw != null) {
+                    writeDisk(key, raw);
+                    MvtDecoder.TileData decoded = decodeRaw(raw, z, wrappedX, y);
+                    if (decoded != null) {
+                        synchronized (memCache) {
+                            failUntil.remove(key);
+                            memCache.put(key, decoded);
+                        }
+                        ok = true;
+                    }
+                }
+            } finally {
+                synchronized (memCache) {
+                    inFlight.remove(key);
+                    if (!ok) failUntil.put(key, System.currentTimeMillis() + FAIL_COOLDOWN_MS);
+                }
+            }
+            if (ok && onReady != null) onReady.run();
+        });
+        return null;
+    }
+
+    private MvtDecoder.TileData decodeRaw(byte[] raw, int z, int x, int y) {
+        byte[] plain = maybeGunzip(raw);
+        return plain != null ? MvtDecoder.decode(plain, z, x, y) : null;
     }
 
     private byte[] readDisk(String key) {

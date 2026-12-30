@@ -1,10 +1,10 @@
 <template>
-  <!-- Single-page G-Navigation replica v2.0 for Band 10 (212x520 OLED):
-       Top 70%: rotating OpenFreeMap dark street map + 48px Google Maps arrow puck + route markers
-       + clock pill + live speed badge.
-       Bottom 30%: G-Navigation pitch-black dock with big yellow turn arrow, big yellow distance,
-       bold white street name, and ETA.
-       Auto-exits whenever there is no active trip (on idle/end, or after silence timeout). -->
+  <!-- Single-page G-Navigation replica v2.1 for Band 10 (212x520 OLED):
+       - No km/h speed pill, no km clutter in footer (big clean arrival time only).
+       - Big 56px white Google Maps arrow puck + 56px yellow turn arrow.
+       - Larger 196px bottom dock for easy glanceability while riding.
+       - Always-on screen refreshed every 10s while trip is active.
+       - Auto-exits cleanly on idle / end / silence timeout. -->
   <div class="page" style="height: {{ 520 + dy }}px;">
     <div class="viewport">
       <image class="mapImg {{ slotA ? 'vis' : 'hid' }}" style="top: {{ topA }}px;" src="{{ srcA }}" oncomplete="onLoadA" onerror="onErrA"></image>
@@ -12,18 +12,12 @@
       <image class="meArrow {{ !waitingMap && tripState === 'active' ? 'vis' : 'hid' }}" style="left: {{ meX }}px; top: {{ meY }}px;" src="{{ meSrc }}"></image>
 
       <text class="clockPill">{{ clock }}</text>
-
-      <div class="speedPill {{ speedKmh > 1 && !waitingMap && tripState === 'active' ? 'vis' : 'hid' }}">
-        <text class="speedNum">{{ speedKmh }}</text>
-        <text class="speedUnit">km/h</text>
-      </div>
-
       <text class="lostPill {{ posLost && !waitingMap && tripState === 'active' ? 'vis' : 'hid' }}">GPS paused</text>
       <text class="waitLabel {{ waitingMap && tripState === 'active' ? 'vis' : 'hid' }}">Loading map...</text>
       <text class="attr {{ !waitingMap && tripState === 'active' ? 'vis' : 'hid' }}">OSM</text>
     </div>
 
-    <div class="dock" style="top: {{ 356 + dy }}px;">
+    <div class="dock" style="top: {{ 324 + dy }}px;">
       <div class="turnRow">
         <image class="turnIcon" src="{{ turnSrc }}"></image>
         <text class="distLine">{{ distText }}</text>
@@ -32,7 +26,6 @@
       <text class="etaLine">{{ arrival }}</text>
     </div>
 
-    <!-- Clean idle / trip-ended overlay that auto-exits Band 10 immediately -->
     <div class="overlay {{ tripState !== 'active' ? 'vis' : 'hid' }}" style="height: {{ 520 + dy }}px;">
       <image class="ovIcon" src="{{ ovIcon }}"></image>
       <text class="ovTitle">{{ ovTitle }}</text>
@@ -54,7 +47,7 @@
   left: 0px;
   top: 0px;
   width: 212px;
-  height: 400px;
+  height: 360px;
   overflow: hidden;
   background-color: #0b121c;
 }
@@ -66,8 +59,8 @@
 }
 .meArrow {
   position: absolute;
-  width: 48px;
-  height: 48px;
+  width: 56px;
+  height: 56px;
 }
 .clockPill {
   position: absolute;
@@ -82,37 +75,10 @@
   font-weight: bold;
   text-align: center;
 }
-.speedPill {
-  position: absolute;
-  left: 8px;
-  top: 302px;
-  width: 52px;
-  height: 46px;
-  border-radius: 23px;
-  background-color: rgba(11, 18, 28, 0.88);
-  border-width: 2px;
-  border-color: #ffffff;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-}
-.speedNum {
-  font-size: 19px;
-  font-weight: bold;
-  color: #ffffff;
-  text-align: center;
-  lines: 1;
-}
-.speedUnit {
-  font-size: 9px;
-  color: #cbd5e1;
-  text-align: center;
-  lines: 1;
-}
 .lostPill {
   position: absolute;
   left: 44px;
-  top: 298px;
+  top: 288px;
   width: 124px;
   height: 26px;
   border-radius: 13px;
@@ -125,7 +91,7 @@
 .waitLabel {
   position: absolute;
   left: 0px;
-  top: 168px;
+  top: 150px;
   width: 212px;
   color: #d6d6d6;
   font-size: 20px;
@@ -135,7 +101,7 @@
 .attr {
   position: absolute;
   left: 170px;
-  top: 334px;
+  top: 300px;
   width: 34px;
   height: 16px;
   border-radius: 4px;
@@ -148,30 +114,30 @@
   position: absolute;
   left: 0px;
   width: 212px;
-  height: 164px;
+  height: 196px;
   background-color: #000000;
   border-top-width: 1px;
   border-top-color: #1f2937;
-  border-top-left-radius: 18px;
-  border-top-right-radius: 18px;
+  border-top-left-radius: 20px;
+  border-top-right-radius: 20px;
   flex-direction: column;
   align-items: center;
-  padding: 10px 8px 8px 8px;
+  padding: 12px 8px 10px 8px;
 }
 .turnRow {
   width: 196px;
-  height: 50px;
+  height: 60px;
   flex-direction: row;
   align-items: center;
   justify-content: center;
 }
 .turnIcon {
-  width: 44px;
-  height: 44px;
+  width: 56px;
+  height: 56px;
   margin-right: 6px;
 }
 .distLine {
-  font-size: 38px;
+  font-size: 40px;
   font-weight: bold;
   color: #ffd43b;
   text-align: center;
@@ -180,7 +146,7 @@
 .streetLine {
   width: 196px;
   margin-top: 4px;
-  font-size: 20px;
+  font-size: 22px;
   font-weight: bold;
   color: #ffffff;
   text-align: center;
@@ -188,13 +154,13 @@
   text-overflow: ellipsis;
 }
 .etaLine {
-  width: 184px;
-  margin-top: 4px;
-  font-size: 16px;
-  color: #9aa0a6;
+  width: 192px;
+  margin-top: 6px;
+  font-size: 30px;
+  font-weight: bold;
+  color: #d1fae5;
   text-align: center;
   lines: 1;
-  text-overflow: ellipsis;
 }
 .overlay {
   position: absolute;
@@ -244,6 +210,7 @@ try { device = require('@system.device') } catch (e) {}
 
 const CHECK_TIMEOUT_MS = 12000
 const ACTIVE_SILENCE_MS = 45000
+const GPS_STALE_MS = 30000
 const EXIT_DELAY_MS = 1800
 
 let link = null
@@ -258,6 +225,7 @@ let lastPos = null
 let lastPosAt = 0
 let lastReqAt = 0
 let lastPhoneAt = 0
+let lastKeepOnAt = 0
 let openedAt = 0
 let lastHelloAt = 0
 let drTimer = null
@@ -266,6 +234,14 @@ let swapFallback = null
 let exitTimer = null
 let offsetMin = null
 let h24 = true
+
+function setKeepOn(on) {
+  try {
+    if (brightness && typeof brightness.setKeepScreenOn === 'function') {
+      brightness.setKeepScreenOn({ keepScreenOn: !!on })
+    }
+  } catch (e) {}
+}
 
 function clockText() {
   const now = new Date()
@@ -282,10 +258,20 @@ function clockText() {
   return (h24 && h < 10 ? '0' + h : String(h)) + ':' + (m < 10 ? '0' + m : String(m))
 }
 
+function parseArriveTime(arr) {
+  if (!arr || !arr.length) return ''
+  for (let i = 0; i < arr.length; i++) {
+    const s = String(arr[i] || '')
+    const m = s.match(/(\d{1,2})[:.](\d{2})/)
+    if (m) return m[1] + ':' + m[2]
+  }
+  return ''
+}
+
 export default {
   private: {
     dy: 0,
-    tripState: 'checking', // 'checking' | 'active' | 'idle' | 'ended'
+    tripState: 'checking',
     ovIcon: '/common/status_v1/pin.png',
     ovTitle: 'Checking trip...',
     ovSub: 'Waiting for Google Maps',
@@ -293,13 +279,12 @@ export default {
     slotB: false,
     srcA: '',
     srcB: '',
-    topA: -320,
-    topB: -320,
-    meX: 82,
-    meY: 246,
+    topA: -358,
+    topB: -358,
+    meX: 78,
+    meY: 204,
     meSrc: '/common/arrows/me_000.png',
     turnSrc: '/common/turn_y/s.png',
-    speedKmh: 0,
     clock: clockText(),
     posLost: false,
     waitingMap: true,
@@ -312,18 +297,30 @@ export default {
     openedAt = Date.now()
     lastPhoneAt = openedAt
     lastHelloAt = openedAt
+    lastKeepOnAt = openedAt
     readPageHeight(device, (h) => { this.dy = h - DESIGN_H })
-    try { if (brightness) brightness.setKeepScreenOn({ keepScreenOn: true }) } catch (e) {}
-    link = createLink(interconnect, {
-      onOpen: () => { if (link) link.send({ t: 'hello' }) },
-      onMessage: (m) => this.onMsg(m)
-    })
-    recv = createImgReceiver(fileApi, (obj) => { if (link) link.send(obj) }, (uri, anchor) => {
-      this.stageImage(uri, anchor)
-    })
-    recv.cleanupAll()
+    setKeepOn(true)
+    try {
+      link = createLink(interconnect, {
+        onOpen: () => { if (link) link.send({ t: 'hello' }) },
+        onMessage: (m) => this.onMsg(m)
+      })
+    } catch (e) {}
+    try {
+      recv = createImgReceiver(fileApi, (obj) => { if (link) link.send(obj) }, (uri, anchor) => {
+        this.stageImage(uri, anchor)
+      })
+      recv.cleanupAll()
+    } catch (e) {}
     tickTimer = setInterval(() => this.onTick(), 1000)
     this.scheduleDR()
+  },
+
+  onShow() {
+    if (this.tripState === 'active' || this.tripState === 'checking') {
+      lastKeepOnAt = Date.now()
+      setKeepOn(true)
+    }
   },
 
   onDestroy() {
@@ -331,16 +328,16 @@ export default {
     if (tickTimer) clearInterval(tickTimer)
     if (swapFallback) clearTimeout(swapFallback)
     if (exitTimer) clearTimeout(exitTimer)
-    if (recv) recv.cleanupAll()
-    if (link) link.stop()
-    try { if (brightness) brightness.setKeepScreenOn({ keepScreenOn: false }) } catch (e) {}
+    try { if (recv) recv.cleanupAll() } catch (e) {}
+    try { if (link) link.stop() } catch (e) {}
+    setKeepOn(false)
   },
 
   onTick() {
     const now = Date.now()
     this.clock = clockText()
     if (this.tripState === 'checking') {
-      if (now - lastHelloAt >= 2500) {
+      if (now - lastHelloAt >= 2000) {
         lastHelloAt = now
         if (link) link.send({ t: 'hello' })
       }
@@ -350,8 +347,15 @@ export default {
       return
     }
     if (this.tripState !== 'active') return
-    if (activeAnchor && lastPosAt > 0 && now - lastPosAt > 10000) this.posLost = true
-    if (!activeAnchor && now - lastReqAt > 3000) {
+    // Periodically re-assert keepScreenOn so Band 10 firmware doesn't dim out mid-trip.
+    if (now - lastKeepOnAt >= 10000) {
+      lastKeepOnAt = now
+      setKeepOn(true)
+    }
+    if (activeAnchor && lastPosAt > 0 && now - lastPosAt > GPS_STALE_MS && now - lastPhoneAt > 15000) {
+      this.posLost = true
+    }
+    if (!activeAnchor && now - lastReqAt > 2000) {
       lastReqAt = now
       if (link) link.send({ t: 'mapreq', why: 'none' })
     }
@@ -366,8 +370,8 @@ export default {
     this.ovIcon = reason === 'ended' ? '/common/status_v1/flag.png' : '/common/status_v1/pin.png'
     this.ovTitle = reason === 'ended' ? 'Trip ended' : 'No active trip'
     this.ovSub = 'Closing...'
-    if (recv) recv.cleanupAll()
-    try { if (brightness) brightness.setKeepScreenOn({ keepScreenOn: false }) } catch (e) {}
+    try { if (recv) recv.cleanupAll() } catch (e) {}
+    setKeepOn(false)
     if (exitTimer) clearTimeout(exitTimer)
     exitTimer = setTimeout(() => {
       try { this.$app.exit() } catch (e) {}
@@ -382,11 +386,11 @@ export default {
     if (activeSlot === 'A') {
       loadingSlot = 'B'
       this.srcB = uri
-      swapFallback = setTimeout(() => this.commitSwap('B'), 1500)
+      swapFallback = setTimeout(() => this.commitSwap('B'), 1200)
     } else {
       loadingSlot = 'A'
       this.srcA = uri
-      swapFallback = setTimeout(() => this.commitSwap('A'), 1500)
+      swapFallback = setTimeout(() => this.commitSwap('A'), 1200)
     }
   },
 
@@ -417,31 +421,36 @@ export default {
       const top = Math.round(panTopY(p.y))
       if (slot === 'A') this.topA = top
       else this.topB = top
+      const box = arrowBox(p.x, p.y, top, 56)
+      this.meX = box.left
+      this.meY = box.top
+      this.meSrc = arrowFile(arrowAngle(activeAnchor.brg, lastPos.brg))
     }
     this.slotA = slot === 'A'
     this.slotB = slot === 'B'
-    if (oldUri && oldUri !== pendingUri && recv) recv.markOld(oldUri)
+    try { if (oldUri && oldUri !== pendingUri && recv) recv.markOld(oldUri) } catch (e) {}
   },
 
   onMsg(m) {
-    if (m && m.t !== 'idle' && m.t !== 'end') {
+    if (!m || typeof m !== 'object') return
+    if (m.t !== 'idle' && m.t !== 'end') {
       lastPhoneAt = Date.now()
     }
-    if (recv && recv.handle(m)) return
+    try { if (recv && recv.handle(m)) return } catch (e) {}
     if (m.t === 'pos') {
       this.tripState = 'active'
       if (exitTimer) { clearTimeout(exitTimer); exitTimer = null }
       lastPos = m
       lastPosAt = Date.now()
       this.posLost = false
-      this.speedKmh = typeof m.spd === 'number' && m.spd > 0.3 ? Math.round(m.spd * 3.6) : 0
       this.updatePose(m.lat, m.lng, m.brg)
     } else if (m.t === 'nav') {
       this.tripState = 'active'
       if (exitTimer) { clearTimeout(exitTimer); exitTimer = null }
+      this.posLost = false
       this.distText = m.d || ''
       this.instr = m.i || ''
-      this.arrival = (m.e || []).map((s) => String(s).replace(/\s*ETA$/, '')).join(' / ')
+      this.arrival = parseArriveTime(m.e)
       const cue = String(m.m || '').toUpperCase()
       if (cue === 'L') this.turnSrc = '/common/turn_y/l.png'
       else if (cue === 'R') this.turnSrc = '/common/turn_y/r.png'
@@ -466,13 +475,13 @@ export default {
     if (activeSlot === 'A') this.topA = top
     else if (activeSlot === 'B') this.topB = top
     const ang = arrowAngle(activeAnchor.brg, brg)
-    const box = arrowBox(p.x, p.y, top, 48)
+    const box = arrowBox(p.x, p.y, top, 56)
     this.meX = box.left
     this.meY = box.top
     this.meSrc = arrowFile(ang)
     const why = needNew(p.x, p.y, ang)
     const now = Date.now()
-    if (why && now - shownAt > 3000 && now - lastReqAt > 3000) {
+    if (why && now - shownAt > 2500 && now - lastReqAt > 2500) {
       lastReqAt = now
       if (link) link.send({ t: 'mapreq', why })
     }

@@ -18,7 +18,7 @@ final class SparseMapProtocol {
     static final int MAX_CHUNK_B64 = 2048;
     static final int WINDOW_SIZE = 2;
     static final long MIN_IMAGE_GAP_MS = 4_000L;
-    static final long TURN_HOLD_MS = 2_000L;
+    static final long TURN_HOLD_MS = 1_200L;
     static final int RESET_IMAGE_LIMIT = 80;
     static final int RESET_MIN_TURN_METERS = 200;
 
