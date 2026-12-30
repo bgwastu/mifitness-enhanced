@@ -40,6 +40,7 @@ final class MapsWearHook {
     static final String ACTION_ROUTE = "net.wastu.mifitness.enhanced.MAPS_ROUTE";
     static final String ACTION_GUIDANCE = "net.wastu.mifitness.enhanced.MAPS_GUIDANCE";
     static final String ACTION_STOPPED = "net.wastu.mifitness.enhanced.MAPS_STOPPED";
+    static final String ACTION_REQUEST_ROUTE = "net.wastu.mifitness.enhanced.REQUEST_ROUTE";
 
     private static final long MIN_GUIDANCE_GAP_MS = 450L;
     private static final double CORRIDOR_REFRESH_M = 2_500.0;
@@ -48,6 +49,7 @@ final class MapsWearHook {
     private static volatile Object virtualNode;
     private static volatile Field nodeIdField;
     private static volatile boolean hooked;
+    private static volatile boolean routeReqRegistered;
     private static volatile long lastGuidanceAt;
     private static volatile String lastInstruction = "";
     private static volatile int lastIconHash;
@@ -63,10 +65,38 @@ final class MapsWearHook {
                 hooked = true;
                 Application app = (Application) chain.getThisObject();
                 appContext = app;
+                registerRouteRequestReceiver(app);
                 new Thread(() -> resolveAndHook(cl, app, sourceDir), "mfe-maps-wear").start();
             }
             return res;
         });
+    }
+
+    private static void registerRouteRequestReceiver(Application app) {
+        if (routeReqRegistered || app == null) return;
+        routeReqRegistered = true;
+        android.content.IntentFilter f = new android.content.IntentFilter(ACTION_REQUEST_ROUTE);
+        android.content.BroadcastReceiver rx = new android.content.BroadcastReceiver() {
+            @Override
+            public void onReceive(android.content.Context context, Intent intent) {
+                if (Build.VERSION.SDK_INT >= 34 && !MI_FITNESS_PKG.equals(getSentFromPackage())) return;
+                MapsProtoDecoder.RouteData r = lastFullRoute;
+                if (r != null) {
+                    sendRouteSlice(app, r, corridorCenterLat, corridorCenterLng, hasCorridorCenter);
+                    XposedCtx.log(TAG, "Re-sent route corridor on request (" + (r.fullLatLng.length / 2) + " pts)");
+                }
+            }
+        };
+        try {
+            if (Build.VERSION.SDK_INT >= 33) {
+                app.registerReceiver(rx, f, android.content.Context.RECEIVER_EXPORTED);
+            } else {
+                app.registerReceiver(rx, f);
+            }
+        } catch (Throwable t) {
+            routeReqRegistered = false;
+            XposedCtx.logErr(TAG, "Failed registering route-request receiver", t);
+        }
     }
 
     private static void resolveAndHook(ClassLoader cl, Application app, String sourceDir) {

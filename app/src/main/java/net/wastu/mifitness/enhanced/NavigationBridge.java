@@ -163,6 +163,7 @@ final class NavigationBridge {
     private static boolean offRoute;
     private static long nextImgSeq = System.currentTimeMillis() / 100L;
     private static long lastStateLogAt;
+    private static long lastRouteReqAt;
     private static String lastCueLog = "";
     private static boolean bandReady;
     private static boolean lastFrameHadTiles;
@@ -496,23 +497,32 @@ final class NavigationBridge {
                 lastSpd = Double.isFinite(spd) ? Math.max(0.0, spd) : 0.0;
                 hasLastLoc = true;
                 updateRouteState(now);
-                // Pure driving orientation: never let a phone sitting sideways hijack heading.
-                if (Double.isFinite(brg) && brg > 0.0 && (lastSpd >= MOVE_BEARING_SPEED_MPS || !hasMoveBrg)) {
-                    lastGpsBrg = AnchorMath.normAngle(brg);
-                } else if (hasMoveBrg) {
+                // Pure Google Maps driving orientation (map and arrow always locked together):
+                // - Moving: trust real GPS displacement vector (>=4 m) first, never sideways phone compass.
+                // - Stopped: trust route tangent ahead (Maps mixes phone compass into rawBrg at 0 m/s).
+                if (lastSpd >= MOVE_BEARING_SPEED_MPS && hasMoveBrg) {
                     lastGpsBrg = lastMoveBrg;
+                } else if (lastSpd >= MOVE_BEARING_SPEED_MPS && Double.isFinite(brg) && brg > 0.0) {
+                    lastGpsBrg = AnchorMath.normAngle(brg);
                 } else if (hasRouteInfo) {
                     lastGpsBrg = lastRouteBrg;
+                } else if (hasMoveBrg) {
+                    lastGpsBrg = lastMoveBrg;
+                } else if (Double.isFinite(brg) && brg > 0.0) {
+                    lastGpsBrg = AnchorMath.normAngle(brg);
                 }
-                lastMapBrg = (lastSpd >= MOVE_BEARING_SPEED_MPS && hasMoveBrg)
-                        ? lastGpsBrg
-                        : (hasRouteInfo ? lastRouteBrg : lastGpsBrg);
+                lastMapBrg = lastGpsBrg;
                 lastBrg = lastGpsBrg;
+                if (currentRoute == null && appContext != null && now - lastRouteReqAt >= 5_000L) {
+                    lastRouteReqAt = now;
+                    requestRouteFromMaps(appContext);
+                }
                 if (now - lastStateLogAt >= 5_000L) {
                     lastStateLogAt = now;
                     XposedCtx.log(TAG, String.format(Locale.ROOT,
-                            "Guidance: spd=%.1f rawBrg=%.0f mapBrg=%.0f puckBrg=%.0f turnM=%d polyTurnM=%d cue=%s",
-                            lastSpd, brg, lastMapBrg, lastBrg, turnM, polyTurnMeters, m.cueCode));
+                            "Guidance: spd=%.1f rawBrg=%.0f moveBrg=%.0f routeBrg=%.0f mapBrg=%.0f turnM=%d polyTurnM=%d cue=%s",
+                            lastSpd, brg, hasMoveBrg ? lastMoveBrg : -1.0, hasRouteInfo ? lastRouteBrg : -1.0,
+                            lastMapBrg, turnM, polyTurnMeters, m.cueCode));
                 }
                 if (bandReady) {
                     if (now - lastPosAt >= POS_MIN_GAP_MS) {
@@ -523,6 +533,22 @@ final class NavigationBridge {
                 }
             }
         });
+    }
+
+    private static void requestRouteFromMaps(Context ctx) {
+        try {
+            Intent req = new Intent(MapsWearHook.ACTION_REQUEST_ROUTE).setPackage(MAPS_PKG);
+            if (Build.VERSION.SDK_INT >= 34) {
+                android.os.Bundle opts = android.app.BroadcastOptions.makeBasic()
+                        .setShareIdentityEnabled(true).toBundle();
+                ctx.sendBroadcast(req, null, opts);
+            } else {
+                ctx.sendBroadcast(req);
+            }
+            XposedCtx.log(TAG, "Requested active route corridor from Google Maps");
+        } catch (Throwable t) {
+            XposedCtx.logErr(TAG, "requestRouteFromMaps failed", t);
+        }
     }
 
     private static void onWearStopped() {

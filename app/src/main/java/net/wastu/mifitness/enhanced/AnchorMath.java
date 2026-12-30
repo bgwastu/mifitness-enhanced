@@ -14,7 +14,7 @@ final class AnchorMath {
     static final int RY0 = 590;
     static final int NEW_Y_MARGIN = 20;
     static final int X_LIMIT = 60;
-    static final double TURN_LIMIT = 35.0;
+    static final double TURN_LIMIT = 25.0;
     static final double DEFAULT_MPP = 1.6;
     static final double MPP_SLOW = 1.0;
     static final double MPP_MED = 1.6;
