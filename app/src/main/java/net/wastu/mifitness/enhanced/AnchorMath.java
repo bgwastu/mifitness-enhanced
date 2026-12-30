@@ -1,28 +1,72 @@
 package net.wastu.mifitness.enhanced;
 
 /**
- * Pure-Java port of TanDuy274/BandNav's anchor.js math for sparse 212x720 heading-up
- * background maps + dead-reckoned arrow placement inside a 212x400 viewport.
+ * Shared geometry, adaptive layout, speed-zoom hysteresis, and polyline projection math
+ * for heading-up / route-up 212x720 map strips paired with bandapp/nav/src/common/anchor.js.
  */
 final class AnchorMath {
 
     static final double M_PER_DEG = 111_320.0;
     static final int IMG_W = 212;
     static final int IMG_H = 720;
-    static final int VIEW_H = 368;
+    static final int DEFAULT_PAGE_H = 520;
     static final int RX0 = 106;
     static final int RY0 = 590;
-    static final int ARROW_Y = 236;
-    static final int ARROW_X_MIN = 30;
-    static final int ARROW_X_MAX = 182;
     static final int NEW_Y_MARGIN = 20;
     static final int X_LIMIT = 60;
     static final double TURN_LIMIT = 35.0;
     static final double DEFAULT_MPP = 1.6;
+    static final double MPP_SLOW = 1.0;
+    static final double MPP_MED = 1.6;
+    static final double MPP_FAST = 2.4;
 
     private static final double RAD = Math.PI / 180.0;
 
     private AnchorMath() {
+    }
+
+    static final class Layout {
+        final int pageH;
+        final int dockH;
+        final int dockTop;
+        final int viewH;
+        final int arrowY;
+        final boolean compact;
+
+        Layout(int pageH, int dockH, int dockTop, int viewH, int arrowY, boolean compact) {
+            this.pageH = pageH;
+            this.dockH = dockH;
+            this.dockTop = dockTop;
+            this.viewH = viewH;
+            this.arrowY = arrowY;
+            this.compact = compact;
+        }
+    }
+
+    static Layout layoutFor(int rawPageH) {
+        int h = rawPageH > 0 ? Math.max(212, Math.min(620, rawPageH)) : DEFAULT_PAGE_H;
+        boolean compact = h < 420;
+        int dockH = compact ? 104 : 216;
+        int dockTop = Math.max(96, h - dockH);
+        int viewH = dockTop;
+        int arrowY = (int) Math.round(dockTop * 0.74);
+        return new Layout(h, dockH, dockTop, viewH, arrowY, compact);
+    }
+
+    static double mppForSpeed(double spdMps, double currentMpp) {
+        if (currentMpp <= MPP_SLOW + 0.05) {
+            if (spdMps > 16.0) return MPP_FAST;
+            if (spdMps > 4.0) return MPP_MED;
+            return MPP_SLOW;
+        } else if (currentMpp >= MPP_FAST - 0.05) {
+            if (spdMps < 2.2) return MPP_SLOW;
+            if (spdMps < 12.0) return MPP_MED;
+            return MPP_FAST;
+        } else {
+            if (spdMps < 2.2) return MPP_SLOW;
+            if (spdMps > 16.0) return MPP_FAST;
+            return MPP_MED;
+        }
     }
 
     static final class Anchor {
@@ -51,6 +95,128 @@ final class AnchorMath {
             this.x = x;
             this.y = y;
         }
+    }
+
+    static final class RouteInfo {
+        final int segIdx;
+        final double projLat;
+        final double projLng;
+        final double crossTrackM;
+        final double routeBearingDeg;
+        final int nextTurnDistM;
+        final int nextTurnIdx;
+        final double nextTurnAngleDeg;
+        final String secondTurnCue;
+
+        RouteInfo(int segIdx, double projLat, double projLng, double crossTrackM,
+                  double routeBearingDeg, int nextTurnDistM, int nextTurnIdx,
+                  double nextTurnAngleDeg, String secondTurnCue) {
+            this.segIdx = segIdx;
+            this.projLat = projLat;
+            this.projLng = projLng;
+            this.crossTrackM = crossTrackM;
+            this.routeBearingDeg = routeBearingDeg;
+            this.nextTurnDistM = nextTurnDistM;
+            this.nextTurnIdx = nextTurnIdx;
+            this.nextTurnAngleDeg = nextTurnAngleDeg;
+            this.secondTurnCue = secondTurnCue;
+        }
+    }
+
+    static RouteInfo analyzeRoute(double[] flat, double lat, double lng) {
+        if (flat == null || flat.length < 4) return null;
+        int n = flat.length / 2;
+        double cosLat = Math.cos(lat * RAD);
+
+        int bestSeg = 0;
+        double bestDistSq = Double.MAX_VALUE;
+        double bestProjLat = flat[0];
+        double bestProjLng = flat[1];
+        double bestT = 0.0;
+
+        for (int i = 0; i < n - 1; i++) {
+            double ax = (flat[i * 2 + 1] - lng) * M_PER_DEG * cosLat;
+            double ay = (flat[i * 2] - lat) * M_PER_DEG;
+            double bx = (flat[(i + 1) * 2 + 1] - lng) * M_PER_DEG * cosLat;
+            double by = (flat[(i + 1) * 2] - lat) * M_PER_DEG;
+            double dx = bx - ax;
+            double dy = by - ay;
+            double lenSq = dx * dx + dy * dy;
+            double t = lenSq > 1e-6 ? Math.max(0.0, Math.min(1.0, -(ax * dx + ay * dy) / lenSq)) : 0.0;
+            double px = ax + t * dx;
+            double py = ay + t * dy;
+            double dSq = px * px + py * py;
+            if (dSq < bestDistSq) {
+                bestDistSq = dSq;
+                bestSeg = i;
+                bestT = t;
+                bestProjLat = flat[i * 2] + t * (flat[(i + 1) * 2] - flat[i * 2]);
+                bestProjLng = flat[i * 2 + 1] + t * (flat[(i + 1) * 2 + 1] - flat[i * 2 + 1]);
+            }
+        }
+
+        double crossTrackM = Math.sqrt(bestDistSq);
+        // Look ~30 m ahead along the route for a stable route-up bearing (skip tiny jitter segments).
+        double targetLat = flat[(bestSeg + 1) * 2];
+        double targetLng = flat[(bestSeg + 1) * 2 + 1];
+        double look = distanceMeters(bestProjLat, bestProjLng, targetLat, targetLng);
+        int li = bestSeg + 1;
+        while (look < 30.0 && li < n - 1) {
+            double segL = distanceMeters(flat[li * 2], flat[li * 2 + 1], flat[(li + 1) * 2], flat[(li + 1) * 2 + 1]);
+            look += segL;
+            li++;
+            targetLat = flat[li * 2];
+            targetLng = flat[li * 2 + 1];
+        }
+        double routeBrg = bearingDeg(bestProjLat, bestProjLng, targetLat, targetLng);
+
+        // Scan forward from projected point for upcoming turn + optional second "then" turn (<80 m after).
+        int nextTurnIdx = -1;
+        int nextTurnDistM = -1;
+        double nextTurnAngle = 0.0;
+        String secondCue = "";
+
+        double distSoFar = distanceMeters(bestProjLat, bestProjLng, flat[(bestSeg + 1) * 2], flat[(bestSeg + 1) * 2 + 1]);
+        double distFromFirst = 0.0;
+        for (int i = bestSeg + 1; i < n - 1; i++) {
+            double prevLat = flat[(i - 1) * 2], prevLng = flat[(i - 1) * 2 + 1];
+            double curLat = flat[i * 2], curLng = flat[i * 2 + 1];
+            double nxtLat = flat[(i + 1) * 2], nxtLng = flat[(i + 1) * 2 + 1];
+            double segIn = distanceMeters(prevLat, prevLng, curLat, curLng);
+            double segOut = distanceMeters(curLat, curLng, nxtLat, nxtLng);
+            if (segIn >= 5.0 && segOut >= 5.0) {
+                double ang = signedAngle(bearingDeg(curLat, curLng, nxtLat, nxtLng) - bearingDeg(prevLat, prevLng, curLat, curLng));
+                if (Math.abs(ang) >= 28.0) {
+                    if (nextTurnIdx < 0) {
+                        nextTurnIdx = i;
+                        nextTurnDistM = (int) Math.round(distSoFar);
+                        nextTurnAngle = ang;
+                        distFromFirst = 0.0;
+                    } else if (distFromFirst > 10.0 && distFromFirst <= 80.0) {
+                        secondCue = cueForTurnAngle(ang);
+                        break;
+                    }
+                }
+            }
+            if (nextTurnIdx >= 0) {
+                distFromFirst += segOut;
+                if (distFromFirst > 80.0) break;
+            } else {
+                distSoFar += segOut;
+                if (distSoFar > 5_000.0) break;
+            }
+        }
+        return new RouteInfo(bestSeg, bestProjLat, bestProjLng, crossTrackM,
+                routeBrg, nextTurnDistM, nextTurnIdx, nextTurnAngle, secondCue);
+    }
+
+    static String cueForTurnAngle(double signedDeg) {
+        double abs = Math.abs(signedDeg);
+        boolean right = signedDeg > 0;
+        if (abs >= 145.0) return "u";
+        if (abs >= 115.0) return right ? "hr" : "hl";
+        if (abs >= 55.0) return right ? "r" : "l";
+        return right ? "sr" : "sl";
     }
 
     static double normAngle(double deg) {
@@ -87,18 +253,18 @@ final class AnchorMath {
         return new Point(lat, lng);
     }
 
-    static double panTopY(double y) {
-        return Math.min(Math.max(ARROW_Y - y, VIEW_H - IMG_H), 0.0);
+    static double panTopY(double y, int viewH, int arrowY) {
+        return Math.min(Math.max(arrowY - y, viewH - IMG_H), 0.0);
     }
 
-    static String positionReason(double x, double y) {
-        if (x < 0 || x > IMG_W || y < ARROW_Y || y > IMG_H) return "stale";
-        if (y < ARROW_Y + NEW_Y_MARGIN || Math.abs(x - RX0) > X_LIMIT) return "edge";
+    static String positionReason(double x, double y, int arrowY) {
+        if (x < 0 || x > IMG_W || y < arrowY || y > IMG_H) return "stale";
+        if (y < arrowY + NEW_Y_MARGIN || Math.abs(x - RX0) > X_LIMIT) return "edge";
         return "";
     }
 
-    static String needNew(double x, double y, double angle) {
-        String r = positionReason(x, y);
+    static String needNew(double x, double y, double angle, int arrowY) {
+        String r = positionReason(x, y, arrowY);
         if (!r.isEmpty()) return r;
         if (Math.abs(signedAngle(angle)) > TURN_LIMIT) return "turn";
         return "";

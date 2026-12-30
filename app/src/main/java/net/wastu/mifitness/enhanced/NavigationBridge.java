@@ -80,6 +80,15 @@ final class NavigationBridge {
     private static final long TRIP_WATCHDOG_INTERVAL_MS = 5_000L;
     private static final double COMPASS_SPEED_CUTOFF_MPS = 2.2;
     private static final double COMPASS_PUSH_DEG = 12.0;
+    private static final double OFF_ROUTE_METERS = 35.0;
+    private static final long OFF_ROUTE_HOLD_MS = 4_000L;
+    private static final long NO_GPS_MS = 10_000L;
+    private static final double WRONG_WAY_DEG = 120.0;
+
+    private static final Pattern TURN_VERB_PREFIX = Pattern.compile(
+            "^(?:turn|slight(?:ly)?|sharp(?:ly)?|keep|stay|bear|continue|go|belok(?:\\s+(?:tajam|sedikit))?|tetap|ambil|serong|lurus)\\b.*?(?:\\b(?:onto|into|on|ke|menuju|di)\\s+)(.+)$",
+            Pattern.CASE_INSENSITIVE
+    );
 
     private static final Pattern LEADING_DISTANCE = Pattern.compile(
             "^\\s*\\d+(?:[.,]\\d+)?\\s*(?:m|km|ft|mi|yd)\\b\\s*[\\u00b7,\\-\\u2013]?",
@@ -126,7 +135,7 @@ final class NavigationBridge {
     private static String activeNotifKey;
     private static long lastTripSignalAt;
     private static Step currentStep;
-    private static String currentTrafficColor = "#34d399";
+    private static String currentTrafficColor = "";
     private static List<String> currentTrafficDots;
     private static String lastTrafficLog = "";
     private static IconData currentIcon;
@@ -141,8 +150,20 @@ final class NavigationBridge {
 
     private static double[] currentRoute;
     private static boolean routeDirty;
+    private static boolean hasRouteInfo;
+    private static double lastRouteBrg;
+    private static double lastMapBrg;
+    private static double lastMpp = AnchorMath.DEFAULT_MPP;
+    private static int bandScreenH = AnchorMath.DEFAULT_PAGE_H;
+    private static int polyTurnMeters = -1;
+    private static String secondTurnCue = "";
     private static double lastLat, lastLng, lastBrg, lastSpd, lastGpsBrg;
     private static boolean hasLastLoc;
+    private static long lastLocAt;
+    private static boolean lastNoGpsSent;
+    private static long offRouteSince;
+    private static boolean offRoute;
+    private static boolean wrongWay;
     private static boolean bandReady;
     private static boolean lastFrameHadTiles;
     private static boolean refreshWhenIdle;
@@ -187,14 +208,20 @@ final class NavigationBridge {
             compassAzimuth = AnchorMath.normAngle(Math.toDegrees(Math.atan2(compassSin, compassCos)));
             if (!bandReady || activeSessionId == null || !hasLastLoc) return;
             if (lastSpd >= COMPASS_SPEED_CUTOFF_MPS) return;
+            // Route-up map stays aligned to the route; only the puck follows phone compass.
             lastBrg = compassAzimuth;
+            boolean nextWrongWay = hasRouteInfo
+                    && Math.abs(AnchorMath.signedAngle(compassAzimuth - lastRouteBrg)) > WRONG_WAY_DEG;
+            if (nextWrongWay != wrongWay) {
+                wrongWay = nextWrongWay;
+                scheduleSend();
+            }
             long now = System.currentTimeMillis();
             if (Math.abs(AnchorMath.signedAngle(compassAzimuth - lastSentCompass)) >= COMPASS_PUSH_DEG
                     && now - lastPosAt >= POS_MIN_GAP_MS) {
                 lastPosAt = now;
                 lastSentCompass = compassAzimuth;
                 sendJson(SparseMapProtocol.formatPosJson(lastLat, lastLng, lastBrg, lastSpd));
-                maybePushMap(false, "");
             }
         }
 
@@ -490,15 +517,29 @@ final class NavigationBridge {
                 if (hasLoc) {
                     lastLat = lat;
                     lastLng = lng;
+                    lastLocAt = now;
+                    if (lastNoGpsSent) {
+                        lastNoGpsSent = false;
+                        scheduleSend();
+                    }
                     if (Double.isFinite(brg) && !(brg == 0.0 && hasLastLoc && spd < 0.5)) {
                         lastGpsBrg = AnchorMath.normAngle(brg);
                     } else if (!hasLastLoc && currentRoute != null && currentRoute.length >= 4) {
                         lastGpsBrg = AnchorMath.bearingDeg(currentRoute[0], currentRoute[1], currentRoute[2], currentRoute[3]);
                     }
                     lastSpd = Double.isFinite(spd) ? Math.max(0.0, spd) : 0.0;
-                    // Follow user's phone orientation when standing/walking; road course when moving fast.
-                    lastBrg = (hasCompass && lastSpd < COMPASS_SPEED_CUTOFF_MPS) ? compassAzimuth : lastGpsBrg;
                     hasLastLoc = true;
+                    updateRouteState(now);
+                    if (lastSpd < COMPASS_SPEED_CUTOFF_MPS) {
+                        lastMapBrg = hasRouteInfo ? lastRouteBrg : lastGpsBrg;
+                        lastBrg = hasCompass ? compassAzimuth : lastMapBrg;
+                        wrongWay = hasCompass && hasRouteInfo
+                                && Math.abs(AnchorMath.signedAngle(compassAzimuth - lastRouteBrg)) > WRONG_WAY_DEG;
+                    } else {
+                        lastMapBrg = lastGpsBrg;
+                        lastBrg = lastGpsBrg;
+                        wrongWay = false;
+                    }
                     if (bandReady) {
                         if (now - lastPosAt >= POS_MIN_GAP_MS) {
                             lastPosAt = now;
@@ -619,6 +660,17 @@ final class NavigationBridge {
         activeImgId = -1L;
         activeImgStartedAt = 0L;
         activeImgInFlight = 0;
+        hasRouteInfo = false;
+        polyTurnMeters = -1;
+        secondTurnCue = "";
+        lastLocAt = 0L;
+        lastNoGpsSent = false;
+        offRouteSince = 0L;
+        offRoute = false;
+        wrongWay = false;
+        lastMpp = AnchorMath.DEFAULT_MPP;
+        currentTrafficColor = "";
+        currentTrafficDots = null;
         MAP_PROTO.resetSession();
         lastTripSignalAt = System.currentTimeMillis();
         startCompass();
@@ -630,13 +682,46 @@ final class NavigationBridge {
 
     private static void checkTripStale() {
         if (activeSessionId == null) return;
-        long silent = System.currentTimeMillis() - lastTripSignalAt;
+        long now = System.currentTimeMillis();
+        long silent = now - lastTripSignalAt;
         if (silent > TRIP_STALE_MS) {
             XposedCtx.log(TAG, "Navigation ended (no trip updates for " + (silent / 1000L) + "s)");
             endSession();
             return;
         }
+        boolean noGps = lastLocAt > 0L && (now - lastLocAt > NO_GPS_MS);
+        if (noGps != lastNoGpsSent) {
+            lastNoGpsSent = noGps;
+            scheduleSend();
+        }
         MAIN.postDelayed(TRIP_WATCHDOG, TRIP_WATCHDOG_INTERVAL_MS);
+    }
+
+    private static void updateRouteState(long now) {
+        if (currentRoute == null || currentRoute.length < 4 || !hasLastLoc) {
+            hasRouteInfo = false;
+            polyTurnMeters = -1;
+            secondTurnCue = "";
+            offRouteSince = 0L;
+            offRoute = false;
+            return;
+        }
+        AnchorMath.RouteInfo ri = AnchorMath.analyzeRoute(currentRoute, lastLat, lastLng);
+        if (ri == null) {
+            hasRouteInfo = false;
+            return;
+        }
+        hasRouteInfo = true;
+        lastRouteBrg = ri.routeBearingDeg;
+        polyTurnMeters = ri.nextTurnDistM;
+        secondTurnCue = ri.secondTurnCue;
+        if (ri.crossTrackM > OFF_ROUTE_METERS) {
+            if (offRouteSince == 0L) offRouteSince = now;
+            offRoute = (now - offRouteSince >= OFF_ROUTE_HOLD_MS);
+        } else {
+            offRouteSince = 0L;
+            offRoute = false;
+        }
     }
 
     private static void endSession() {
@@ -657,9 +742,18 @@ final class NavigationBridge {
         pendingVibCue = "";
         pendingLaunch = false;
         currentRoute = null;
+        hasRouteInfo = false;
+        polyTurnMeters = -1;
+        secondTurnCue = "";
         hasLastLoc = false;
+        lastLocAt = 0L;
+        lastNoGpsSent = false;
+        offRouteSince = 0L;
+        offRoute = false;
+        wrongWay = false;
+        lastMpp = AnchorMath.DEFAULT_MPP;
         bandReady = false;
-        currentTrafficColor = "#34d399";
+        currentTrafficColor = "";
         currentTrafficDots = null;
         lastTrafficLog = "";
         pendingChunks.clear();
@@ -732,9 +826,11 @@ final class NavigationBridge {
             return;
         }
         String dkey = IconClassifier.dedupKey(s.maneuver, s.instruction);
-        boolean closeNow = s.turnMeters >= 0
-                ? s.turnMeters <= NavConfig.CLOSE_METERS
-                : IconClassifier.isCloseDistance(s.distance, NavConfig.CLOSE_METERS);
+        int leadMeters = (int) Math.max(40, Math.min(250, Math.round(lastSpd * 8.0)));
+        int turnM = s.turnMeters >= 0 ? s.turnMeters : polyTurnMeters;
+        boolean closeNow = turnM >= 0
+                ? turnM <= leadMeters
+                : IconClassifier.isCloseDistance(s.distance, leadMeters);
         boolean fire = false;
         String tag = "";
         if (!dkey.equals(lastVibKey)) {
@@ -745,7 +841,7 @@ final class NavigationBridge {
         } else if (closeNow && !dkey.equals(lastCloseVibKey)) {
             lastCloseVibKey = dkey;
             fire = true;
-            tag = "close<" + NavConfig.CLOSE_METERS + "m";
+            tag = "close<" + leadMeters + "m";
         }
         if (!fire) return;
         if (sendNativeVibration(s.maneuver, tag)) {
@@ -815,6 +911,9 @@ final class NavigationBridge {
                     + (obj.has("msg") ? " msg=" + obj.optString("msg") : ""));
         }
         if ("hello".equals(type) || "hi".equals(type)) {
+            if (obj.has("h")) {
+                bandScreenH = Math.max(212, Math.min(620, obj.optInt("h", AnchorMath.DEFAULT_PAGE_H)));
+            }
             if (activeSessionId == null || currentStep == null) {
                 bandReady = false;
                 sendJson("{\"t\":\"idle\"}");
@@ -887,14 +986,17 @@ final class NavigationBridge {
                 return;
             }
         }
+        AnchorMath.Layout layout = AnchorMath.layoutFor(bandScreenH);
         String why = MAP_PROTO.shouldSendImage(
-                lastLat, lastLng, lastBrg, lastSpd, routeDirty, forceReq, reqWhy, now);
+                lastLat, lastLng, lastMapBrg, lastSpd, routeDirty, forceReq, reqWhy, now, layout.arrowY);
         if (why.isEmpty()) return;
 
         routeDirty = false;
+        lastMpp = AnchorMath.mppForSpeed(lastSpd, lastMpp);
         AnchorMath.Anchor anchor = new AnchorMath.Anchor(
-                lastLat, lastLng, AnchorMath.RX0, AnchorMath.RY0, lastBrg, AnchorMath.DEFAULT_MPP);
+                lastLat, lastLng, AnchorMath.RX0, AnchorMath.RY0, lastMapBrg, lastMpp);
         double[] routeCopy = currentRoute;
+        double uLat = lastLat, uLng = lastLng;
         long imgId = (now / 100L) % 100_000_000L;
         MAP_PROTO.recordImageSent(anchor, now);
         activeImgId = imgId;
@@ -903,7 +1005,7 @@ final class NavigationBridge {
         MAP_EXEC.execute(() -> {
             long t0 = System.currentTimeMillis();
             try {
-                MapRenderer.RenderResult res = MAP_RENDERER.render(anchor, routeCopy, () -> MAIN.post(() -> {
+                MapRenderer.RenderResult res = MAP_RENDERER.render(anchor, routeCopy, uLat, uLng, () -> MAIN.post(() -> {
                     if (bandReady && activeSessionId != null && hasLastLoc && currentRoute != null && !lastFrameHadTiles) {
                         if (activeImgId != -1L) {
                             refreshWhenIdle = true;
@@ -1253,16 +1355,25 @@ final class NavigationBridge {
         }
         try {
             String dur = formatDuration(s.remSeconds);
+            int turnM = s.turnMeters >= 0 ? s.turnMeters : polyTurnMeters;
+            boolean noGps = lastLocAt > 0L && (System.currentTimeMillis() - lastLocAt > NO_GPS_MS);
+            String instr = stripTurnVerb(s.instruction);
             JSONObject msg = new JSONObject()
                     .put("t", "nav")
                     .put("d", s.distance)
-                    .put("i", s.instruction)
+                    .put("i", instr)
                     .put("e", new JSONArray(s.eta))
                     .put("dur", dur)
                     .put("tcol", currentTrafficColor)
                     .put("p", s.progress)
                     .put("k", s.iconKey != null ? s.iconKey : "")
-                    .put("m", s.maneuver.cueCode);
+                    .put("m", s.maneuver.cueCode)
+                    .put("spd", Math.round(lastSpd * 10.0) / 10.0);
+            if (turnM >= 0) msg.put("tm", turnM);
+            if (!secondTurnCue.isEmpty()) msg.put("then", secondTurnCue);
+            if (wrongWay) msg.put("ww", 1);
+            if (offRoute) msg.put("off", 1);
+            if (noGps) msg.put("ngps", 1);
             if (s.remainingMeters >= 0) msg.put("rm", s.remainingMeters);
             if (s.traffic != null) msg.put("tc", new JSONArray(s.traffic));
 
@@ -1431,12 +1542,19 @@ final class NavigationBridge {
 
     static String formatDuration(int sec) {
         if (sec <= 0) return "";
-        if (sec < 60) return "1m";
+        if (sec < 60) return "1 min";
         int mins = (sec + 30) / 60;
-        if (mins < 60) return mins + "m";
+        if (mins < 60) return mins + " min";
         int h = mins / 60;
         int m = mins % 60;
-        return m == 0 ? (h + "h") : (h + "h " + m + "m");
+        if (h >= 10 || m == 0) return h + "h";
+        return h + "h " + m + "m";
+    }
+
+    static String stripTurnVerb(String instr) {
+        if (instr == null || instr.isEmpty()) return "";
+        Matcher m = TURN_VERB_PREFIX.matcher(instr.trim());
+        return m.matches() ? m.group(1).trim() : instr.trim();
     }
 
     @SuppressWarnings("deprecation")
@@ -1470,7 +1588,7 @@ final class NavigationBridge {
         return new TrafficInfo(hex, trafficDots(segs), sb.toString());
     }
 
-    /** Maps Google Maps RGB segment color to high-contrast OLED green / yellow / red. */
+    /** Maps Google Maps RGB segment color to green / amber / red, or empty string when unknown. */
     static String classifyTrafficColor(int argb) {
         int r = (argb >>> 16) & 0xff;
         int g = (argb >>> 8) & 0xff;
@@ -1478,7 +1596,7 @@ final class NavigationBridge {
         if (r >= 165 && g < 130 && b < 130) return "#f87171"; // red / heavy jam
         if (r >= 180 && g >= 130 && b < 140) return "#fbbf24"; // amber / slow traffic
         if (g > r + 20) return "#34d399";                      // green / clear traffic
-        return "#34d399";
+        return "";
     }
 
     private static final class TrafficInfo {

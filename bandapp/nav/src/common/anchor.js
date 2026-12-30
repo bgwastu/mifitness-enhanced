@@ -1,18 +1,25 @@
-// Pure math matching AnchorMath.java for the 212px-wide heading-up map above the navigation dock.
+// Pure math matching AnchorMath.java with adaptive layoutFor(h) and route-up puck rotation.
 export const M_PER_DEG = 111320
 export const IMG_W = 212
 export const IMG_H = 720
-export const VIEW_H = 368
-export const DOCK_TOP = 332
 export const RX0 = 106
 export const RY0 = 590
-export const ARROW_Y = 236
-export const ARROW_X_MIN = 30
-export const ARROW_X_MAX = 182
+export const ARROW_X_MIN = 28
+export const ARROW_X_MAX = 184
 export const NEW_Y_MARGIN = 20
 export const X_LIMIT = 60
-export const TURN_LIMIT = 35
+export const PUCK_PX = 40
 const RAD = Math.PI / 180
+
+export function layoutFor(rawH) {
+  const h = rawH > 0 ? Math.max(212, Math.min(620, Math.round(rawH))) : 520
+  const compact = h < 420
+  const dockH = compact ? 104 : 216
+  const dockTop = Math.max(96, h - dockH)
+  const viewH = dockTop
+  const arrowY = Math.round(dockTop * 0.74)
+  return { pageH: h, dockH, dockTop, viewH, arrowY, compact }
+}
 
 export function normAngle(deg) {
   const r = deg % 360
@@ -37,33 +44,31 @@ export function project(a, lat, lng) {
   return { x: a.rx + right / a.mpp, y: a.ry - fwd / a.mpp }
 }
 
-export function panTopY(y) {
-  return Math.min(Math.max(ARROW_Y - y, VIEW_H - IMG_H), 0)
+export function panTopY(y, viewH, arrowY) {
+  return Math.min(Math.max(arrowY - y, viewH - IMG_H), 0)
 }
 
-export function positionReason(x, y) {
-  if (x < 0 || x > IMG_W || y < ARROW_Y || y > IMG_H) return 'stale'
-  if (y < ARROW_Y + NEW_Y_MARGIN || Math.abs(x - RX0) > X_LIMIT) return 'edge'
+export function positionReason(x, y, arrowY) {
+  if (x < 0 || x > IMG_W || y < arrowY || y > IMG_H) return 'stale'
+  if (y < arrowY + NEW_Y_MARGIN || Math.abs(x - RX0) > X_LIMIT) return 'edge'
   return ''
 }
 
-export function needNew(x, y, angle) {
-  const r = positionReason(x, y)
-  if (r) return r
-  if (Math.abs(signedAngle(angle)) > TURN_LIMIT) return 'turn'
-  return ''
+// Route-up map: turning on the spot rotates only the puck, never requests a map redraw.
+export function needNew(x, y, arrowY) {
+  return positionReason(x, y, arrowY)
 }
 
-export function arrowBox(x, y, top, size) {
+export function arrowBox(x, y, top, size, dockTop) {
   const h = size / 2
   const cx = Math.min(Math.max(x, ARROW_X_MIN), ARROW_X_MAX)
-  const cy = Math.min(Math.max(y + top, h), DOCK_TOP - h)
+  const cy = Math.min(Math.max(y + top, h), dockTop - h)
   return { left: Math.round(cx - h), top: Math.round(cy - h) }
 }
 
 export function arrowFile(angle) {
   const s = String((Math.round(normAngle(angle) / 15) % 24) * 15)
-  return '/common/arrows/me_' + ('000' + s).slice(-3) + '.png'
+  return '/common/arrows_v2/me_' + ('000' + s).slice(-3) + '.png'
 }
 
 export function advance(lat, lng, brg, spd, dt) {

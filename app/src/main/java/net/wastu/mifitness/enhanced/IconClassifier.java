@@ -29,10 +29,17 @@ final class IconClassifier {
     enum Maneuver {
         LEFT("l"),
         RIGHT("r"),
+        SLIGHT_LEFT("sl"),
+        SLIGHT_RIGHT("sr"),
+        SHARP_LEFT("hl"),
+        SHARP_RIGHT("hr"),
+        KEEP_LEFT("kl"),
+        KEEP_RIGHT("kr"),
+        ROUNDABOUT("rb"),
         UTURN("u"),
         STRAIGHT("s"),
         DESTINATION("a"),
-        UNKNOWN("");
+        UNKNOWN("q");
 
         final String cueCode;
 
@@ -46,12 +53,24 @@ final class IconClassifier {
             Pattern.CASE_INSENSITIVE);
     private static final Pattern UTURN_RE = Pattern.compile(
             "(?:\\bu-?\\s?turn\\b|\\bputar\\s+balik\\b)", Pattern.CASE_INSENSITIVE);
+    private static final Pattern ROUNDABOUT_RE = Pattern.compile(
+            "(?:\\broundabout\\b|\\btraffic\\s+circle\\b|\\bbundaran\\b)", Pattern.CASE_INSENSITIVE);
+    private static final Pattern SHARP_LEFT_RE = Pattern.compile(
+            "(?:\\bsharp(?:ly)?\\s+(?:to\\s+the\\s+)?left\\b|\\bbelok\\s+tajam\\s+(?:ke\\s+)?kiri\\b)", Pattern.CASE_INSENSITIVE);
+    private static final Pattern SHARP_RIGHT_RE = Pattern.compile(
+            "(?:\\bsharp(?:ly)?\\s+(?:to\\s+the\\s+)?right\\b|\\bbelok\\s+tajam\\s+(?:ke\\s+)?kanan\\b)", Pattern.CASE_INSENSITIVE);
+    private static final Pattern SLIGHT_LEFT_RE = Pattern.compile(
+            "(?:\\b(?:slight(?:ly)?|bear)\\s+(?:to\\s+the\\s+)?left\\b|\\bserong\\s+kiri\\b|\\bbelok\\s+sedikit\\s+(?:ke\\s+)?kiri\\b)", Pattern.CASE_INSENSITIVE);
+    private static final Pattern SLIGHT_RIGHT_RE = Pattern.compile(
+            "(?:\\b(?:slight(?:ly)?|bear)\\s+(?:to\\s+the\\s+)?right\\b|\\bserong\\s+kanan\\b|\\bbelok\\s+sedikit\\s+(?:ke\\s+)?kanan\\b)", Pattern.CASE_INSENSITIVE);
+    private static final Pattern KEEP_LEFT_RE = Pattern.compile(
+            "(?:\\b(?:keep|stay)\\s+(?:to\\s+the\\s+)?left\\b|\\b(?:tetap|ambil)\\s+(?:di\\s+)?kiri\\b)", Pattern.CASE_INSENSITIVE);
+    private static final Pattern KEEP_RIGHT_RE = Pattern.compile(
+            "(?:\\b(?:keep|stay)\\s+(?:to\\s+the\\s+)?right\\b|\\b(?:tetap|ambil)\\s+(?:di\\s+)?kanan\\b)", Pattern.CASE_INSENSITIVE);
     private static final Pattern LEFT_RE = Pattern.compile(
-            "(?:\\b(?:turn|keep|stay|bear|slight(?:ly)?|sharp(?:ly)?)\\s+(?:to\\s+the\\s+)?left\\b|\\b(?:belok|tetap|ambil)\\s+kiri\\b)",
-            Pattern.CASE_INSENSITIVE);
+            "(?:\\bturn\\s+(?:to\\s+the\\s+)?left\\b|\\bbelok\\s+kiri\\b)", Pattern.CASE_INSENSITIVE);
     private static final Pattern RIGHT_RE = Pattern.compile(
-            "(?:\\b(?:turn|keep|stay|bear|slight(?:ly)?|sharp(?:ly)?)\\s+(?:to\\s+the\\s+)?right\\b|\\b(?:belok|tetap|ambil)\\s+kanan\\b)",
-            Pattern.CASE_INSENSITIVE);
+            "(?:\\bturn\\s+(?:to\\s+the\\s+)?right\\b|\\bbelok\\s+kanan\\b)", Pattern.CASE_INSENSITIVE);
     private static final Pattern STRAIGHT_RE = Pattern.compile(
             "(?:\\b(?:continue|go|head|keep|stay)\\s+straight\\b|\\bstraight\\s+ahead\\b|\\blurus\\b)",
             Pattern.CASE_INSENSITIVE);
@@ -77,6 +96,12 @@ final class IconClassifier {
         if (!action.isEmpty() && UTURN_RE.matcher(action).find()) {
             return Maneuver.UTURN;
         }
+        if (!action.isEmpty()) {
+            Maneuver specific = matchSpecificText(action);
+            if (specific != Maneuver.UNKNOWN) {
+                return specific;
+            }
+        }
         if (pixels != null && w > 0 && h > 0) {
             Maneuver fromIcon = classifyPixels(pixels, w, h);
             if (fromIcon == Maneuver.DESTINATION && remainingMeters > 500) {
@@ -93,6 +118,17 @@ final class IconClassifier {
             if (right && !left) return Maneuver.RIGHT;
             if (STRAIGHT_RE.matcher(action).find()) return Maneuver.STRAIGHT;
         }
+        return Maneuver.UNKNOWN;
+    }
+
+    private static Maneuver matchSpecificText(String action) {
+        if (ROUNDABOUT_RE.matcher(action).find()) return Maneuver.ROUNDABOUT;
+        if (SHARP_LEFT_RE.matcher(action).find()) return Maneuver.SHARP_LEFT;
+        if (SHARP_RIGHT_RE.matcher(action).find()) return Maneuver.SHARP_RIGHT;
+        if (SLIGHT_LEFT_RE.matcher(action).find()) return Maneuver.SLIGHT_LEFT;
+        if (SLIGHT_RIGHT_RE.matcher(action).find()) return Maneuver.SLIGHT_RIGHT;
+        if (KEEP_LEFT_RE.matcher(action).find()) return Maneuver.KEEP_LEFT;
+        if (KEEP_RIGHT_RE.matcher(action).find()) return Maneuver.KEEP_RIGHT;
         return Maneuver.UNKNOWN;
     }
 
@@ -349,15 +385,28 @@ final class IconClassifier {
         return maneuver.name() + "|" + norm;
     }
 
-    /** Non-overlapping Morse-style Band 10 2/59 vibration pulse arrays (on/off ms). */
+    /** Non-overlapping Morse-style 2/59 vibration pulse arrays (on/off ms). */
     static java.util.List<Integer> patternFor(Maneuver m) {
         switch (m) {
-            case LEFT: return Arrays.asList(120, 120, 120, 150, 420);
-            case RIGHT: return Arrays.asList(420, 150, 120, 120, 120);
-            case UTURN: return Arrays.asList(380, 140, 120, 140, 380);
-            case DESTINATION: return Arrays.asList(420, 180, 420, 180, 420);
+            case LEFT:
+            case SLIGHT_LEFT:
+            case SHARP_LEFT:
+            case KEEP_LEFT:
+                return Arrays.asList(120, 120, 120, 150, 420);
+            case RIGHT:
+            case SLIGHT_RIGHT:
+            case SHARP_RIGHT:
+            case KEEP_RIGHT:
+                return Arrays.asList(420, 150, 120, 120, 120);
+            case UTURN:
+                return Arrays.asList(380, 140, 120, 140, 380);
+            case DESTINATION:
+                return Arrays.asList(420, 180, 420, 180, 420);
+            case ROUNDABOUT:
+                return Arrays.asList(200, 120, 200);
             case STRAIGHT:
-            default: return Arrays.asList(380);
+            default:
+                return Arrays.asList(380);
         }
     }
 }

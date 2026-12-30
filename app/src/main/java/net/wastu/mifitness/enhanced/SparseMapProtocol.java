@@ -28,8 +28,8 @@ final class SparseMapProtocol {
     private int sessionImageCount;
     private int totalImageCount;
 
-    String shouldSendImage(double lat, double lng, double brg, double spd,
-                           boolean routeChanged, boolean forceReq, String reqWhy, long nowMs) {
+    String shouldSendImage(double lat, double lng, double mapBrg, double spd,
+                           boolean routeChanged, boolean forceReq, String reqWhy, long nowMs, int arrowY) {
         if (lastAnchor == null) {
             return "first";
         }
@@ -43,13 +43,13 @@ final class SparseMapProtocol {
             return "none";
         }
         double moved = AnchorMath.distanceMeters(lastAnchor.clat, lastAnchor.clng, lat, lng);
-        double headingDelta = Math.abs(AnchorMath.signedAngle(brg - lastAnchor.brg));
+        double headingDelta = Math.abs(AnchorMath.signedAngle(mapBrg - lastAnchor.brg));
         if (spd < 0.5 && moved < 3.0 && headingDelta < 10.0) {
             turnExceedSince = 0L;
             return "";
         }
         AnchorMath.Point p = AnchorMath.project(lastAnchor, lat, lng);
-        String posWhy = AnchorMath.positionReason(p.x, p.y);
+        String posWhy = AnchorMath.positionReason(p.x, p.y, arrowY);
         if (!posWhy.isEmpty()) {
             turnExceedSince = 0L;
             return posWhy;

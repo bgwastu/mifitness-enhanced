@@ -1,30 +1,46 @@
 <template>
-  <!-- Neutral OLED dark Maps watch UI (adaptive height, 212 designWidth). -->
   <div class="page" style="height: {{ pageH }}px;">
     <div class="viewport" style="height: {{ viewH }}px;">
       <image class="mapImg {{ slotA ? 'vis' : 'hid' }}" style="top: {{ topA }}px;" src="{{ srcA }}" oncomplete="onLoadA" onerror="onErrA"></image>
       <image class="mapImg {{ slotB ? 'vis' : 'hid' }}" style="top: {{ topB }}px;" src="{{ srcB }}" oncomplete="onLoadB" onerror="onErrB"></image>
-      <image class="meArrow {{ !waitingMap && tripState === 'active' ? 'vis' : 'hid' }}" style="left: {{ meX }}px; top: {{ meY }}px;" src="{{ meSrc }}"></image>
+      <image class="meArrow" style="left: {{ meX }}px; top: {{ meY }}px; opacity: {{ waitingMap || tripState !== 'active' ? 0 : (noGps ? 0.45 : 1) }};" src="{{ meSrc }}"></image>
 
       <text class="clockPill">{{ clock }}</text>
-      <text class="lostPill {{ posLost && !waitingMap && tripState === 'active' ? 'vis' : 'hid' }}">GPS paused</text>
-      <text class="waitLabel {{ waitingMap && tripState === 'active' ? 'vis' : 'hid' }}">Loading map...</text>
-      <text class="attr {{ !waitingMap && tripState === 'active' ? 'vis' : 'hid' }}">OSM</text>
+      <text class="statusPill {{ statusText && !waitingMap && tripState === 'active' ? 'vis' : 'hid' }}" style="top: {{ dockTop - 38 }}px;">{{ statusText }}</text>
+      <text class="waitLabel {{ waitingMap && tripState === 'active' ? 'vis' : 'hid' }}" style="top: {{ Math.round(viewH * 0.45) }}px;">Loading map...</text>
     </div>
 
-    <div class="dock" style="top: {{ dockTop }}px;">
-      <div class="turnRow">
-        <image class="turnIcon" src="{{ turnSrc }}"></image>
-        <div class="turnText">
-          <text class="distLine">{{ distText }}</text>
-          <text class="streetLine">{{ instr }}</text>
+    <div class="dock" style="top: {{ dockTop }}px; height: {{ dockH }}px;">
+      <div class="turnBar {{ barW > 0 && !offRoute ? 'vis' : 'hid' }}" style="width: {{ barW }}px;"></div>
+
+      <div class="dockFull {{ !compact ? 'vis' : 'hid' }}">
+        <div class="turnRow">
+          <image class="turnIcon {{ offRoute ? 'hid' : 'vis' }}" src="{{ turnSrc }}"></image>
+          <div class="distGroup {{ hasDist ? 'vis' : 'hid' }}">
+            <text class="distNum">{{ distNum }}</text>
+            <text class="distUnit {{ distUnit ? 'vis' : 'hid' }}">{{ distUnit }}</text>
+          </div>
+          <text class="instrInline {{ !hasDist ? 'vis' : 'hid' }}">{{ displayInstr }}</text>
+        </div>
+
+        <div class="streetRow {{ hasDist ? 'vis' : 'hid' }}">
+          <text class="streetLine" style="width: {{ thenSrc ? 158 : 188 }}px;">{{ displayInstr }}</text>
+          <image class="thenIcon {{ thenSrc ? 'vis' : 'hid' }}" src="{{ thenSrc }}"></image>
+        </div>
+
+        <div class="metaRow">
+          <text class="metaText {{ tripDur ? 'vis' : 'hid' }}" style="color: {{ trafficColor }};">{{ tripDur }}</text>
+          <text class="metaText metaGap {{ arrival ? 'vis' : 'hid' }}" style="color: {{ trafficColor }};">{{ arrival }}</text>
         </div>
       </div>
-      <div class="dockSep"></div>
-      <div class="metaRow">
-        <text class="etaLine" style="width: {{ tripDur ? 95 : 196 }}px; color: {{ trafficColor }};">{{ arrival }}</text>
-        <div class="metaSep {{ tripDur ? 'vis' : 'hid' }}"></div>
-        <text class="durLine {{ tripDur ? 'vis' : 'hid' }}" style="color: {{ trafficColor }};">{{ tripDur }}</text>
+
+      <div class="dockCompact {{ compact ? 'vis' : 'hid' }}">
+        <div class="cmpTop">
+          <image class="cmpIcon {{ offRoute ? 'hid' : 'vis' }}" src="{{ turnSrc }}"></image>
+          <text class="cmpDist">{{ compactDist }}</text>
+          <text class="cmpEta" style="color: {{ trafficColor }};">{{ arrival }}</text>
+        </div>
+        <text class="cmpStreet">{{ displayInstr }}</text>
       </div>
     </div>
 
@@ -49,9 +65,9 @@
   left: 0px;
   top: 0px;
   width: 212px;
-  height: 368px;
+  height: 304px;
   overflow: hidden;
-  background-color: #0e1116;
+  background-color: #000000;
 }
 .mapImg {
   position: absolute;
@@ -61,137 +77,195 @@
 }
 .meArrow {
   position: absolute;
-  width: 52px;
-  height: 52px;
+  width: 40px;
+  height: 40px;
 }
 .clockPill {
   position: absolute;
   left: 70px;
-  top: 8px;
+  top: 10px;
   width: 72px;
-  height: 24px;
-  border-radius: 12px;
-  background-color: rgba(13, 15, 18, 0.72);
+  height: 26px;
+  border-radius: 13px;
+  background-color: rgba(0, 0, 0, 0.8);
   color: #f5f7fa;
-  font-size: 16px;
+  font-size: 18px;
   font-weight: bold;
   text-align: center;
 }
-.lostPill {
+.statusPill {
   position: absolute;
-  left: 46px;
-  top: 298px;
-  width: 120px;
-  height: 24px;
-  border-radius: 12px;
-  background-color: rgba(13, 15, 18, 0.85);
-  color: #f5f7fa;
-  font-size: 14px;
+  left: 36px;
+  width: 140px;
+  height: 28px;
+  border-radius: 14px;
+  background-color: #f5f7fa;
+  color: #000000;
+  font-size: 16px;
   font-weight: bold;
   text-align: center;
 }
 .waitLabel {
   position: absolute;
   left: 0px;
-  top: 158px;
   width: 212px;
   color: #d1d5db;
   font-size: 18px;
   font-weight: bold;
   text-align: center;
 }
-.attr {
-  position: absolute;
-  left: 170px;
-  top: 312px;
-  width: 34px;
-  height: 15px;
-  border-radius: 4px;
-  background-color: rgba(13, 15, 18, 0.55);
-  color: #9ca3af;
-  font-size: 9px;
-  text-align: center;
-}
 .dock {
   position: absolute;
   left: 0px;
   width: 212px;
-  height: 188px;
+  height: 216px;
   background-color: #000000;
-  border-top-width: 1px;
-  border-top-color: #22262e;
-  flex-direction: column;
-  align-items: center;
-  padding: 10px 8px 20px 8px;
+}
+.turnBar {
+  position: absolute;
+  left: 0px;
+  top: 0px;
+  height: 4px;
+  background-color: #f5f7fa;
+}
+.dockFull {
+  position: absolute;
+  left: 0px;
+  top: 0px;
+  width: 212px;
+  height: 216px;
 }
 .turnRow {
-  width: 196px;
-  height: 92px;
+  position: absolute;
+  left: 12px;
+  top: 10px;
+  width: 188px;
+  height: 56px;
   flex-direction: row;
   align-items: center;
 }
 .turnIcon {
-  width: 62px;
-  height: 62px;
-  margin-right: 10px;
+  width: 56px;
+  height: 56px;
 }
-.turnText {
-  width: 124px;
-  flex-direction: column;
-  justify-content: center;
+.distGroup {
+  position: absolute;
+  left: 64px;
+  top: 0px;
+  width: 132px;
+  height: 56px;
+  flex-direction: row;
+  align-items: baseline;
 }
-.distLine {
-  width: 124px;
-  font-size: 30px;
+.distNum {
+  font-size: 44px;
   font-weight: bold;
-  color: #f5f7fa;
-  text-align: left;
+  color: #ffffff;
   lines: 1;
 }
-.streetLine {
-  width: 124px;
-  margin-top: 2px;
-  font-size: 21px;
+.distUnit {
+  margin-left: 4px;
+  font-size: 22px;
   font-weight: bold;
-  color: #d1d5db;
-  text-align: left;
+  color: #b0b0b0;
+  lines: 1;
+}
+.instrInline {
+  position: absolute;
+  left: 64px;
+  top: 0px;
+  width: 124px;
+  height: 56px;
+  font-size: 20px;
+  font-weight: bold;
+  color: #f5f7fa;
   lines: 2;
   text-overflow: ellipsis;
 }
-.dockSep {
-  width: 196px;
-  height: 1px;
-  background-color: #22262e;
-  margin-top: 6px;
-  margin-bottom: 8px;
+.streetRow {
+  position: absolute;
+  left: 12px;
+  top: 70px;
+  width: 188px;
+  height: 56px;
+  flex-direction: row;
+  align-items: center;
+}
+.streetLine {
+  width: 188px;
+  font-size: 22px;
+  font-weight: bold;
+  color: #f5f7fa;
+  lines: 2;
+  text-overflow: ellipsis;
+}
+.thenIcon {
+  width: 24px;
+  height: 24px;
+  margin-left: 6px;
 }
 .metaRow {
+  position: absolute;
+  left: 18px;
+  top: 132px;
+  width: 176px;
+  height: 32px;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+}
+.metaText {
+  font-size: 24px;
+  font-weight: bold;
+  color: #f5f7fa;
+  lines: 1;
+}
+.metaGap {
+  margin-left: 12px;
+}
+.dockCompact {
+  position: absolute;
+  left: 8px;
+  top: 8px;
+  width: 196px;
+  height: 88px;
+  flex-direction: column;
+  justify-content: center;
+}
+.cmpTop {
   width: 196px;
   height: 44px;
   flex-direction: row;
   align-items: center;
-  justify-content: space-between;
 }
-.etaLine {
-  width: 95px;
-  font-size: 29px;
+.cmpIcon {
+  width: 40px;
+  height: 40px;
+  margin-right: 6px;
+}
+.cmpDist {
+  width: 90px;
+  font-size: 32px;
   font-weight: bold;
-  color: #34d399;
-  text-align: center;
+  color: #ffffff;
   lines: 1;
 }
-.metaSep {
-  width: 1px;
-  height: 26px;
-  background-color: #272b33;
-}
-.durLine {
-  width: 95px;
-  font-size: 23px;
+.cmpEta {
+  width: 60px;
+  font-size: 20px;
   font-weight: bold;
-  color: #34d399;
-  text-align: center;
+  color: #f5f7fa;
+  text-align: right;
   lines: 1;
+}
+.cmpStreet {
+  width: 196px;
+  margin-top: 4px;
+  font-size: 20px;
+  font-weight: bold;
+  color: #f5f7fa;
+  lines: 1;
+  text-overflow: ellipsis;
 }
 .overlay {
   position: absolute;
@@ -227,7 +301,7 @@
 <script>
 import { createLink } from '../../common/link.js'
 import { createImgReceiver } from '../../common/imgrecv.js'
-import { advance, arrowAngle, arrowBox, arrowFile, needNew, panTopY, project } from '../../common/anchor.js'
+import { advance, arrowAngle, arrowBox, arrowFile, layoutFor, needNew, panTopY, project, PUCK_PX } from '../../common/anchor.js'
 import { DESIGN_H, readPageHeight } from '../../common/screen.js'
 
 let interconnect = null
@@ -240,11 +314,12 @@ try { fileApi = require('@system.file') } catch (e) {}
 try { device = require('@system.device') } catch (e) {}
 
 const CHECK_TIMEOUT_MS = 12000
-const ACTIVE_SILENCE_MS = 45000
-const GPS_STALE_MS = 30000
+const LINK_LOST_MS = 15000
+const LINK_CLOSE_MS = 45000
+const NO_GPS_MS = 10000
 const EXIT_DELAY_MS = 1800
-const PUCK_PX = 52
-const DOCK_H = 188
+const NEUTRAL_COLOR = '#f5f7fa'
+const KNOWN_CUES = { l: 1, r: 1, sl: 1, sr: 1, hl: 1, hr: 1, kl: 1, kr: 1, rb: 1, u: 1, s: 1, a: 1, q: 1 }
 
 let link = null
 let recv = null
@@ -253,7 +328,6 @@ let loadingSlot = ''
 let pendingAnchor = null
 let pendingUri = ''
 let activeAnchor = null
-let shownAt = 0
 let lastPos = null
 let lastPosAt = 0
 let lastReqAt = 0
@@ -267,6 +341,15 @@ let swapFallback = null
 let exitTimer = null
 let offsetMin = null
 let h24 = true
+let baseTurnM = -1
+let baseTurnAt = 0
+let baseSpd = 0
+let baseDistText = ''
+let baseCue = 'q'
+let baseInstr = ''
+let phoneNoGps = false
+let linkLost = false
+let currentLayout = layoutFor(DESIGN_H)
 
 function setKeepOn(on) {
   try {
@@ -301,12 +384,36 @@ function parseArriveTime(arr) {
   return ''
 }
 
+function iconForCue(cue) {
+  const c = String(cue || '').toLowerCase()
+  return KNOWN_CUES[c] ? '/common/turn_w3/' + c + '.png' : '/common/turn_w3/q.png'
+}
+
+function formatDistParts(meters, fallbackText) {
+  if (meters >= 0) {
+    if (meters < 25) return { num: 'Now', unit: '', raw: 'Now', barW: 212 }
+    if (meters < 1000) {
+      const r = Math.max(10, Math.round(meters / 10) * 10)
+      const bw = r <= 200 ? Math.max(8, Math.round(212 * (1 - r / 200))) : 0
+      return { num: String(r), unit: 'm', raw: r + ' m', barW: bw }
+    }
+    const km = (meters / 1000).toFixed(1)
+    return { num: km, unit: 'km', raw: km + ' km', barW: 0 }
+  }
+  const s = String(fallbackText || '').trim()
+  if (!s) return { num: '', unit: '', raw: '', barW: 0 }
+  const m = s.match(/^(\d+(?:[.,]\d+)?)\s*(km|m|ft|mi|yd)$/i)
+  if (m) return { num: m[1], unit: m[2].toLowerCase(), raw: m[1] + ' ' + m[2].toLowerCase(), barW: 0 }
+  return { num: s, unit: '', raw: s, barW: 0 }
+}
+
 export default {
   private: {
-    dy: 0,
-    pageH: DESIGN_H,
-    viewH: 368,
-    dockTop: 332,
+    pageH: currentLayout.pageH,
+    viewH: currentLayout.viewH,
+    dockTop: currentLayout.dockTop,
+    dockH: currentLayout.dockH,
+    compact: currentLayout.compact,
     tripState: 'checking',
     ovIcon: '/common/status_v2/pin.png',
     ovTitle: 'Checking trip...',
@@ -315,20 +422,28 @@ export default {
     slotB: false,
     srcA: '',
     srcB: '',
-    topA: -352,
-    topB: -352,
-    meX: 80,
-    meY: 210,
-    meSrc: '/common/arrows/me_000.png',
-    turnSrc: '/common/turn_w2/s.png',
+    topA: -366,
+    topB: -366,
+    meX: 86,
+    meY: 205,
+    meSrc: '/common/arrows_v2/me_000.png',
+    turnSrc: '/common/turn_w3/q.png',
+    thenSrc: '',
     clock: clockText(),
-    posLost: false,
+    statusText: '',
+    noGps: false,
+    offRoute: false,
+    wrongWay: false,
     waitingMap: true,
-    distText: '',
-    instr: '',
+    hasDist: false,
+    distNum: '',
+    distUnit: '',
+    compactDist: '',
+    barW: 0,
+    displayInstr: '',
     arrival: '',
     tripDur: '',
-    trafficColor: '#34d399'
+    trafficColor: NEUTRAL_COLOR
   },
 
   onInit() {
@@ -336,16 +451,12 @@ export default {
     lastPhoneAt = openedAt
     lastHelloAt = openedAt
     lastKeepOnAt = openedAt
-    readPageHeight(device, (h) => {
-      this.dy = h - DESIGN_H
-      this.pageH = h
-      this.dockTop = Math.max(120, h - DOCK_H)
-      this.viewH = Math.min(368, this.dockTop + 26)
-    })
+    this.applyLayout(DESIGN_H)
     setKeepOn(true)
     try {
       link = createLink(interconnect, {
-        onOpen: () => { if (link) link.send({ t: 'hello' }) },
+        hello: { h: this.pageH },
+        onOpen: () => { if (link) link.send({ t: 'hello', h: this.pageH }) },
         onMessage: (m) => this.onMsg(m)
       })
     } catch (e) {}
@@ -355,8 +466,21 @@ export default {
       })
       recv.cleanupAll()
     } catch (e) {}
+    readPageHeight(device, (h) => {
+      this.applyLayout(h)
+      if (link) link.send({ t: 'hello', h: this.pageH })
+    })
     tickTimer = setInterval(() => this.onTick(), 1000)
     this.scheduleDR()
+  },
+
+  applyLayout(h) {
+    currentLayout = layoutFor(h)
+    this.pageH = currentLayout.pageH
+    this.viewH = currentLayout.viewH
+    this.dockTop = currentLayout.dockTop
+    this.dockH = currentLayout.dockH
+    this.compact = currentLayout.compact
   },
 
   onShow() {
@@ -382,7 +506,7 @@ export default {
     if (this.tripState === 'checking') {
       if (now - lastHelloAt >= 2000) {
         lastHelloAt = now
-        if (link) link.send({ t: 'hello' })
+        if (link) link.send({ t: 'hello', h: this.pageH })
       }
       if (now - openedAt >= CHECK_TIMEOUT_MS) {
         this.closeApp('idle')
@@ -394,23 +518,66 @@ export default {
       lastKeepOnAt = now
       setKeepOn(true)
     }
-    if (activeAnchor && lastPosAt > 0 && now - lastPosAt > GPS_STALE_MS && now - lastPhoneAt > 15000) {
-      this.posLost = true
+    const silentMs = now - lastPhoneAt
+    linkLost = silentMs > LINK_LOST_MS
+    this.noGps = !linkLost && (phoneNoGps || (lastPosAt > 0 && now - lastPosAt > NO_GPS_MS))
+    this.refreshStatusPill()
+    if (!linkLost) {
+      this.refreshDistance(now)
     }
     if (!activeAnchor && now - lastReqAt > 2000) {
       lastReqAt = now
       if (link) link.send({ t: 'mapreq', why: 'none' })
     }
-    if (now - lastPhoneAt > ACTIVE_SILENCE_MS) {
-      this.closeApp('ended')
+    if (silentMs > LINK_CLOSE_MS) {
+      this.closeApp('lost')
+    }
+  },
+
+  refreshStatusPill() {
+    if (linkLost) this.statusText = 'Phone lost'
+    else if (this.offRoute) this.statusText = 'Off route'
+    else if (this.noGps) this.statusText = 'No GPS'
+    else this.statusText = ''
+  },
+
+  refreshDistance(now) {
+    let est = -1
+    if (baseTurnM >= 0) {
+      const dt = Math.max(0, (now - baseTurnAt) / 1000)
+      est = Math.max(0, baseTurnM - Math.max(0, baseSpd) * dt)
+    }
+    const p = formatDistParts(est, baseDistText)
+    this.hasDist = !!p.num
+    this.distNum = p.num
+    this.distUnit = p.unit
+    this.compactDist = p.raw
+    this.barW = p.barW
+  },
+
+  applyManeuverDisplay() {
+    if (this.wrongWay && !this.offRoute) {
+      this.turnSrc = '/common/turn_w3/u.png'
+      this.displayInstr = 'Turn around'
+    } else {
+      this.turnSrc = iconForCue(baseCue)
+      this.displayInstr = baseInstr
     }
   },
 
   closeApp(reason) {
-    if (this.tripState === 'idle' || this.tripState === 'ended') return
+    if (this.tripState === 'idle' || this.tripState === 'ended' || this.tripState === 'lost') return
     this.tripState = reason
-    this.ovIcon = reason === 'ended' ? '/common/status_v2/flag.png' : '/common/status_v2/pin.png'
-    this.ovTitle = reason === 'ended' ? 'Trip ended' : 'No active trip'
+    if (reason === 'ended') {
+      this.ovIcon = '/common/status_v2/flag.png'
+      this.ovTitle = 'Trip ended'
+    } else if (reason === 'lost') {
+      this.ovIcon = '/common/status_v2/phone-off.png'
+      this.ovTitle = 'Phone lost'
+    } else {
+      this.ovIcon = '/common/status_v2/pin.png'
+      this.ovTitle = 'No active trip'
+    }
     this.ovSub = 'Closing...'
     try { if (recv) recv.cleanupAll() } catch (e) {}
     setKeepOn(false)
@@ -456,14 +623,13 @@ export default {
     loadingSlot = ''
     activeSlot = slot
     activeAnchor = pendingAnchor
-    shownAt = Date.now()
     this.waitingMap = false
     if (lastPos && activeAnchor) {
       const p = project(activeAnchor, lastPos.lat, lastPos.lng)
-      const top = Math.round(panTopY(p.y))
+      const top = Math.round(panTopY(p.y, currentLayout.viewH, currentLayout.arrowY))
       if (slot === 'A') this.topA = top
       else this.topB = top
-      const box = arrowBox(p.x, p.y, top, PUCK_PX)
+      const box = arrowBox(p.x, p.y, top, PUCK_PX, currentLayout.dockTop)
       this.meX = box.left
       this.meY = box.top
       this.meSrc = arrowFile(arrowAngle(activeAnchor.brg, lastPos.brg))
@@ -475,34 +641,41 @@ export default {
 
   onMsg(m) {
     if (!m || typeof m !== 'object') return
+    const now = Date.now()
     if (m.t !== 'idle' && m.t !== 'end') {
-      lastPhoneAt = Date.now()
+      lastPhoneAt = now
+      linkLost = false
     }
     try { if (recv && recv.handle(m)) return } catch (e) {}
     if (m.t === 'pos') {
       this.tripState = 'active'
       if (exitTimer) { clearTimeout(exitTimer); exitTimer = null }
       lastPos = m
-      lastPosAt = Date.now()
-      this.posLost = false
+      lastPosAt = now
+      phoneNoGps = false
+      this.noGps = false
+      this.refreshStatusPill()
       this.updatePose(m.lat, m.lng, m.brg)
     } else if (m.t === 'nav') {
       this.tripState = 'active'
       if (exitTimer) { clearTimeout(exitTimer); exitTimer = null }
-      this.posLost = false
-      this.distText = m.d || ''
-      this.instr = m.i || ''
+      baseDistText = m.d || ''
+      baseInstr = m.i || ''
+      baseCue = m.m || 'q'
+      baseTurnM = typeof m.tm === 'number' ? m.tm : -1
+      baseTurnAt = now
+      baseSpd = typeof m.spd === 'number' ? m.spd : (lastPos ? lastPos.spd : 0)
       this.arrival = parseArriveTime(m.e)
       this.tripDur = typeof m.dur === 'string' ? m.dur : ''
-      if (typeof m.tcol === 'string' && m.tcol.charAt(0) === '#') {
-        this.trafficColor = m.tcol
-      }
-      const cue = String(m.m || '').toUpperCase()
-      if (cue === 'L') this.turnSrc = '/common/turn_w2/l.png'
-      else if (cue === 'R') this.turnSrc = '/common/turn_w2/r.png'
-      else if (cue === 'U') this.turnSrc = '/common/turn_w2/u.png'
-      else if (cue === 'A') this.turnSrc = '/common/turn_w2/a.png'
-      else this.turnSrc = '/common/turn_w2/s.png'
+      this.trafficColor = (typeof m.tcol === 'string' && m.tcol.charAt(0) === '#') ? m.tcol : NEUTRAL_COLOR
+      this.thenSrc = m.then ? iconForCue(m.then) : ''
+      this.offRoute = !!m.off
+      this.wrongWay = !!m.ww
+      phoneNoGps = !!m.ngps
+      this.noGps = phoneNoGps
+      this.applyManeuverDisplay()
+      this.refreshDistance(now)
+      this.refreshStatusPill()
     } else if (m.t === 'clock') {
       if (typeof m.o === 'number') offsetMin = m.o
       h24 = m.h24 !== false
@@ -517,17 +690,17 @@ export default {
   updatePose(lat, lng, brg) {
     if (!activeAnchor) return
     const p = project(activeAnchor, lat, lng)
-    const top = Math.round(panTopY(p.y))
+    const top = Math.round(panTopY(p.y, currentLayout.viewH, currentLayout.arrowY))
     if (activeSlot === 'A') this.topA = top
-    else if (activeSlot === 'B') this.topB = top
+    else this.topB = top
     const ang = arrowAngle(activeAnchor.brg, brg)
-    const box = arrowBox(p.x, p.y, top, PUCK_PX)
+    const box = arrowBox(p.x, p.y, top, PUCK_PX, currentLayout.dockTop)
     this.meX = box.left
     this.meY = box.top
     this.meSrc = arrowFile(ang)
-    const why = needNew(p.x, p.y, ang)
+    const why = needNew(p.x, p.y, currentLayout.arrowY)
     const now = Date.now()
-    if (why && now - shownAt > 2500 && now - lastReqAt > 2500) {
+    if (why && now - lastReqAt > 2500) {
       lastReqAt = now
       if (link) link.send({ t: 'mapreq', why })
     }
@@ -535,7 +708,7 @@ export default {
 
   scheduleDR() {
     drTimer = setTimeout(() => {
-      if (this.tripState === 'active' && lastPos && activeAnchor) {
+      if (this.tripState === 'active' && !linkLost && lastPos && activeAnchor) {
         const dt = (Date.now() - lastPosAt) / 1000
         if (dt > 0 && dt <= 1.5 && lastPos.spd > 0.5) {
           const est = advance(lastPos.lat, lastPos.lng, lastPos.brg, lastPos.spd, dt)
