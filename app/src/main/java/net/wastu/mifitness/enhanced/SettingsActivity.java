@@ -330,13 +330,13 @@ public class SettingsActivity extends Activity {
             badgeText = "v" + installedVc + " -> v" + NavConfig.BAND_APP_VERSION_CODE;
             badgeBg = NEUTRAL_BG;
             badgeFg = TEXT_MAIN;
-            detail = "Neutral dark redesign with live traffic color and trip duration.";
+            detail = "Maps watch app update is ready to install.";
             btnLabel = "Update to " + NavConfig.BAND_APP_VERSION_NAME;
         } else {
             badgeText = "Not installed";
             badgeBg = NEUTRAL_BG;
             badgeFg = TEXT_MAIN;
-            detail = "One-tap install of Google Maps watch app (" + NavConfig.BAND_APP_VERSION_NAME + ").";
+            detail = "One-tap install of Maps watch app (" + NavConfig.BAND_APP_VERSION_NAME + ").";
             btnLabel = "Install on Band 10";
         }
 

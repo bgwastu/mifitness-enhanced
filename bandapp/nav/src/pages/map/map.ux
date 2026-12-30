@@ -286,7 +286,7 @@ export default {
   private: {
     dy: 0,
     tripState: 'checking',
-    ovIcon: '/common/status_v1/pin.png',
+    ovIcon: '/common/status_v2/pin.png',
     ovTitle: 'Checking trip...',
     ovSub: 'Waiting for Google Maps',
     slotA: false,
@@ -382,7 +382,7 @@ export default {
   closeApp(reason) {
     if (this.tripState === 'idle' || this.tripState === 'ended') return
     this.tripState = reason
-    this.ovIcon = reason === 'ended' ? '/common/status_v1/flag.png' : '/common/status_v1/pin.png'
+    this.ovIcon = reason === 'ended' ? '/common/status_v2/flag.png' : '/common/status_v2/pin.png'
     this.ovTitle = reason === 'ended' ? 'Trip ended' : 'No active trip'
     this.ovSub = 'Closing...'
     try { if (recv) recv.cleanupAll() } catch (e) {}

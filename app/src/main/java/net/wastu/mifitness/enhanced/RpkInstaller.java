@@ -19,6 +19,7 @@ final class RpkInstaller {
     private static final String TAG = "MiFitnessEnhanced/Install";
     private static final int TYPE_QUICK_APP = 20;
     private static final int SUB_PREPARE = 1;
+    private static final int SUB_UNINSTALL = 3;
     private static final int F_RPK_CMD = 22;
     private static final int TYPE_UPLOAD = 22;
     private static final int SUB_UPLOAD = 0;
@@ -40,6 +41,33 @@ final class RpkInstaller {
                                 .uint(2, versionCode)
                                 .uint(3, size)))
                 .toByteArray();
+    }
+
+    static byte[] uninstallPacket(String pkg, byte[] fp) {
+        ProtoWriter ref = new ProtoWriter().string(1, pkg);
+        if (fp != null && fp.length > 0) ref.bytes(2, fp);
+        return new ProtoWriter()
+                .uint(1, TYPE_QUICK_APP)
+                .uint(2, SUB_UNINSTALL)
+                .message(F_RPK_CMD, new ProtoWriter().message(5, ref))
+                .toByteArray();
+    }
+
+    static void uninstallAsync(XmsLookup xms, String did, String pkg, byte[] fp, Object coreCallback, Runnable onSent) {
+        if (xms == null || !xms.hasCoreClient() || did == null || did.isEmpty() || pkg == null || pkg.isEmpty()) {
+            return;
+        }
+        new Thread(() -> {
+            try {
+                byte[] pkt = uninstallPacket(pkg, fp);
+                int rc = (int) xms.coreCallMethod.invoke(
+                        xms.coreClientInstance, CORE_CALL_TYPE, did, pkt, Boolean.FALSE, coreCallback, 8_000);
+                XposedCtx.log(TAG, "20/3 uninstall sent for " + pkg + " rc=" + rc);
+                if (rc >= 0 && onSent != null) onSent.run();
+            } catch (Throwable t) {
+                XposedCtx.logErr(TAG, "20/3 uninstall failed for " + pkg, t);
+            }
+        }, "mfe-rpk-uninstall").start();
     }
 
     static byte[] uploadRequestPacket(byte[] rpk) throws Exception {

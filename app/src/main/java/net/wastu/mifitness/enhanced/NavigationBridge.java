@@ -54,6 +54,7 @@ final class NavigationBridge {
 
     private static final String TAG = "MiFitnessEnhanced/Nav";
     private static final String MAPS_PKG = "com.google.android.apps.maps";
+    private static final String OLD_OMB_NAV_PKG = "club.touchtech.openmemeband.nav";
     private static final String SELF_PKG = "net.wastu.mifitness.enhanced";
     private static final String STATE_PREFS = "mifitness_enhanced_nav_state";
     private static final String KEY_LAUNCHED_SESSION = "launched_session_id";
@@ -108,6 +109,7 @@ final class NavigationBridge {
     private static boolean pendingLaunch;
     private static boolean pendingStatusReply;
     private static boolean pendingPostInstallVerify;
+    private static boolean oldNavUninstallSent;
     private static boolean installingRpk;
     private static String installStep = "";
     private static int installCur;
@@ -586,7 +588,7 @@ final class NavigationBridge {
         currentRoute = null;
         hasLastLoc = false;
         bandReady = false;
-        currentTrafficColor = "#3ee08f";
+        currentTrafficColor = "#34d399";
         currentTrafficDots = null;
         lastTrafficLog = "";
         pendingChunks.clear();
@@ -1040,42 +1042,66 @@ final class NavigationBridge {
             }
             return;
         }
+        Object navItem = null;
+        byte[] navFp = null;
+        int navVc = -1;
+        boolean foundOldOmb = false;
+        byte[] oldOmbFp = null;
         for (Object item : (List<?>) listObj) {
             if (item == null) continue;
             try {
                 Object pkg = item.getClass().getMethod("getPackageName").invoke(item);
                 if (NavConfig.BAND_APP_PKG.equals(pkg)) {
                     Object fp = item.getClass().getMethod("getFingerprint").invoke(item);
-                    int vc = readVersionCode(item);
                     if (fp instanceof byte[] && ((byte[]) fp).length > 0) {
-                        navFingerprint = ((byte[]) fp).clone();
-                        installedVersionCode = vc;
-                        XposedCtx.log(TAG, "Found " + NavConfig.BAND_APP_PKG + " on band (vc=" + vc + ", fp=" + navFingerprint.length + "b)");
-                        if (verify) installingRpk = false;
-                        if (reply) {
-                            boolean ok = verify && vc == NavConfig.BAND_APP_VERSION_CODE;
-                            String err = (verify && !ok) ? "Band still reports v" + vc + " (expected v" + NavConfig.BAND_APP_VERSION_CODE + ")" : "";
-                            broadcastStatus(true, true, vc, installingRpk, "", 0, 0, err, ok);
-                        }
-                        Object model = resolveModel();
-                        if (model != null) {
-                            announceOnline(model, navFingerprint);
-                            if (pendingLaunch && activeSessionId != null) {
-                                pendingLaunch = false;
-                                launchNavApp(model, navFingerprint, activeSessionId);
-                            }
-                            if (activeSessionId != null && currentStep != null) {
-                                resetSendCache();
-                                sendClock();
-                                sendNow();
-                            }
-                        }
-                        return;
+                        navItem = item;
+                        navFp = ((byte[]) fp).clone();
+                        navVc = readVersionCode(item);
+                    }
+                } else if (OLD_OMB_NAV_PKG.equals(pkg)) {
+                    foundOldOmb = true;
+                    Object fp = item.getClass().getMethod("getFingerprint").invoke(item);
+                    if (fp instanceof byte[] && ((byte[]) fp).length > 0) {
+                        oldOmbFp = ((byte[]) fp).clone();
                     }
                 }
             } catch (Throwable t) {
                 XposedCtx.logErr(TAG, "Error reading WatchAppItemEntity", t);
             }
+        }
+        if (foundOldOmb && !oldNavUninstallSent && xms != null && cachedDid != null) {
+            oldNavUninstallSent = true;
+            XposedCtx.log(TAG, "Removing old " + OLD_OMB_NAV_PKG + " from Band 10");
+            RpkInstaller.uninstallAsync(xms, cachedDid, OLD_OMB_NAV_PKG, oldOmbFp, coreCallback,
+                    () -> MAIN.postDelayed(() -> {
+                        Object m = resolveModel();
+                        if (m != null) queryInstalledApps(m);
+                    }, 3_000L));
+        }
+        if (navItem != null && navFp != null) {
+            navFingerprint = navFp;
+            installedVersionCode = navVc;
+            XposedCtx.log(TAG, "Found " + NavConfig.BAND_APP_PKG + " on band (vc=" + navVc + ", fp=" + navFingerprint.length + "b)");
+            if (verify) installingRpk = false;
+            if (reply) {
+                boolean ok = verify && navVc == NavConfig.BAND_APP_VERSION_CODE;
+                String err = (verify && !ok) ? "Band still reports v" + navVc + " (expected v" + NavConfig.BAND_APP_VERSION_CODE + ")" : "";
+                broadcastStatus(true, true, navVc, installingRpk, "", 0, 0, err, ok);
+            }
+            Object model = resolveModel();
+            if (model != null) {
+                announceOnline(model, navFingerprint);
+                if (pendingLaunch && activeSessionId != null) {
+                    pendingLaunch = false;
+                    launchNavApp(model, navFingerprint, activeSessionId);
+                }
+                if (activeSessionId != null && currentStep != null) {
+                    resetSendCache();
+                    sendClock();
+                    sendNow();
+                }
+            }
+            return;
         }
         navFingerprint = null;
         installedVersionCode = -1;

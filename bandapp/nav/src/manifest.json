@@ -1,10 +1,10 @@
 {
   "package": "net.wastu.mifitness.nav",
-  "name": "Google Maps",
-  "versionName": "2.4.0",
-  "versionCode": 8,
+  "name": "Maps",
+  "versionName": "2.5.0",
+  "versionCode": 9,
   "minAPILevel": 1,
-  "icon": "/common/icon-128.png",
+  "icon": "/common/icon-maps-128.png",
   "deviceTypeList": ["watch"],
   "features": [
     { "name": "system.router" },
