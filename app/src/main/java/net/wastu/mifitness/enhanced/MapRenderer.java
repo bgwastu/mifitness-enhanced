@@ -281,7 +281,7 @@ final class MapRenderer {
             c.drawPath(done, strokePaint);
         }
 
-        // Active upcoming route: start 6 px ahead with BUTT cap so blue never peeks behind the chevron notch.
+        // Active upcoming route: start 6 px ahead with BUTT cap; drop tiny stub under 10 px so blue never shows in the chevron.
         Path active = new Path();
         double rem = 0.0;
         AnchorMath.Point prevPt = proj;
@@ -289,10 +289,8 @@ final class MapRenderer {
             rem += Math.hypot(pts[i].x - prevPt.x, pts[i].y - prevPt.y);
             prevPt = pts[i];
         }
-        if (rem <= 24.0) {
-            active.moveTo((float) proj.x, (float) proj.y);
-            for (int i = splitSeg + 1; i < n; i++) active.lineTo((float) pts[i].x, (float) pts[i].y);
-        } else {
+        boolean drawActive = rem > 10.0;
+        if (drawActive) {
             double skip = 6.0;
             boolean started = false;
             prevPt = proj;
@@ -313,7 +311,7 @@ final class MapRenderer {
                 }
                 prevPt = pts[i];
             }
-            if (!started) active.moveTo((float) proj.x, (float) proj.y);
+            if (!started) drawActive = false;
         }
         for (int i = splitSeg + 1; i < n; i++) {
             if (inView(pts[i])) {
@@ -321,14 +319,16 @@ final class MapRenderer {
                         (float) pts[i].x + 10f, (float) pts[i].y + 10f));
             }
         }
-        strokePaint.setStrokeCap(Paint.Cap.BUTT);
-        strokePaint.setColor(ROUTE_CASING);
-        strokePaint.setStrokeWidth(15.0f);
-        c.drawPath(active, strokePaint);
-        strokePaint.setColor(ROUTE_CORE);
-        strokePaint.setStrokeWidth(11.0f);
-        c.drawPath(active, strokePaint);
-        strokePaint.setStrokeCap(Paint.Cap.ROUND);
+        if (drawActive) {
+            strokePaint.setStrokeCap(Paint.Cap.BUTT);
+            strokePaint.setColor(ROUTE_CASING);
+            strokePaint.setStrokeWidth(15.0f);
+            c.drawPath(active, strokePaint);
+            strokePaint.setColor(ROUTE_CORE);
+            strokePaint.setStrokeWidth(11.0f);
+            c.drawPath(active, strokePaint);
+            strokePaint.setStrokeCap(Paint.Cap.ROUND);
+        }
 
         // Directional white turn arrow along the route at the upcoming turn.
         if (info != null && info.nextTurnIdx > 0 && info.nextTurnIdx < n - 1) {

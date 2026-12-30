@@ -74,8 +74,8 @@ final class NavigationBridge {
     private static final long TRIP_STALE_MS = 60_000L;
     private static final long TRIP_WATCHDOG_INTERVAL_MS = 5_000L;
     private static final long NO_GPS_MS = 25_000L;
-    private static final double OFF_ROUTE_METERS = 35.0;
-    private static final long OFF_ROUTE_HOLD_MS = 4_000L;
+    private static final double OFF_ROUTE_METERS = 25.0;
+    private static final long OFF_ROUTE_HOLD_MS = 2_000L;
     private static final double MIN_COURSE_MOVE_M = 3.0;
     private static final double MOVE_BEARING_SPEED_MPS = 0.6;
 
@@ -141,6 +141,9 @@ final class NavigationBridge {
     private static boolean dirty;
     private static boolean sendScheduled;
     private static String lastVibKey;
+    private static IconClassifier.Maneuver lastVibManeuver;
+    private static long lastVibAt;
+    private static int lastVibTurnM = -1;
     private static boolean offRouteVibSent;
     private static String pendingVibCue = "";
 
@@ -155,6 +158,7 @@ final class NavigationBridge {
     private static long lastZoomChangeAt;
     private static int bandScreenH = AnchorMath.DEFAULT_PAGE_H;
     private static int polyTurnMeters = -1;
+    private static int polyRemMeters = -1;
     private static double polyTurnAngleDeg;
     private static String secondTurnCue = "";
     private static double lastLat, lastLng, lastBrg, lastSpd, lastGpsBrg;
@@ -462,12 +466,14 @@ final class NavigationBridge {
             if (decodedIcon != null) currentIcon = decodedIcon;
             IconData useIcon = decodedIcon != null ? decodedIcon : currentIcon;
             String effectiveInstr = pickEffectiveInstruction(instr, currentNotifInstr);
-            IconClassifier.Maneuver m = IconClassifier.classify(
-                    effectiveInstr,
-                    useIcon != null ? useIcon.pixels : null,
-                    useIcon != null ? useIcon.size : 0,
-                    useIcon != null ? useIcon.size : 0,
-                    remM);
+            IconClassifier.Maneuver m = (IconClassifier.isArrivalText(dist) || IconClassifier.isArrivalText(effectiveInstr))
+                    ? IconClassifier.Maneuver.DESTINATION
+                    : IconClassifier.classify(
+                            effectiveInstr,
+                            useIcon != null ? useIcon.pixels : null,
+                            useIcon != null ? useIcon.size : 0,
+                            useIcon != null ? useIcon.size : 0,
+                            remM);
             List<String> etaList = new ArrayList<>(1);
             if (!eta.isEmpty()) etaList.add(eta);
             Step next = new Step(dist, instr, etaList, -1, remM, remS, turnM,
@@ -686,6 +692,9 @@ final class NavigationBridge {
         iconSentKey = null;
         lastSentCore = null;
         lastVibKey = null;
+        lastVibManeuver = null;
+        lastVibAt = 0L;
+        lastVibTurnM = -1;
         offRouteVibSent = false;
         pendingVibCue = "";
         pendingChunks.clear();
@@ -697,6 +706,7 @@ final class NavigationBridge {
         activeImgInFlight = 0;
         hasRouteInfo = false;
         polyTurnMeters = -1;
+        polyRemMeters = -1;
         polyTurnAngleDeg = 0.0;
         secondTurnCue = "";
         hasCourseAnchor = false;
@@ -768,6 +778,7 @@ final class NavigationBridge {
         hasRouteInfo = true;
         lastRouteBrg = ri.routeBearingDeg;
         polyTurnMeters = ri.nextTurnDistM;
+        polyRemMeters = (int) Math.round(ri.remainingMeters);
         polyTurnAngleDeg = ri.nextTurnAngleDeg;
         secondTurnCue = ri.secondTurnCue;
         if (ri.crossTrackM > OFF_ROUTE_METERS) {
@@ -799,6 +810,9 @@ final class NavigationBridge {
         iconSentKey = null;
         lastSentCore = null;
         lastVibKey = null;
+        lastVibManeuver = null;
+        lastVibAt = 0L;
+        lastVibTurnM = -1;
         offRouteVibSent = false;
         pendingVibCue = "";
         pendingLaunch = false;
@@ -807,6 +821,7 @@ final class NavigationBridge {
         deleteRouteCache();
         hasRouteInfo = false;
         polyTurnMeters = -1;
+        polyRemMeters = -1;
         polyTurnAngleDeg = 0.0;
         secondTurnCue = "";
         hasCourseAnchor = false;
@@ -866,7 +881,17 @@ final class NavigationBridge {
         if (!inWindow) {
             return;
         }
+        long now = System.currentTimeMillis();
+        // Suppress duplicate buzz when Google Maps renames the same turn ("Turn left" -> road name) right after reroute.
+        if (s.maneuver == lastVibManeuver && now - lastVibAt < 10_000L
+                && (turnM < 0 || lastVibTurnM < 0 || turnM <= lastVibTurnM + 40)) {
+            lastVibKey = dkey;
+            return;
+        }
         lastVibKey = dkey;
+        lastVibManeuver = s.maneuver;
+        lastVibAt = now;
+        lastVibTurnM = turnM;
         String tag = s.maneuver == IconClassifier.Maneuver.DESTINATION ? "arrival" : "turn<" + leadMeters + "m";
         if (sendNativeVibration(s.maneuver, tag)) {
             pendingVibCue = "";
@@ -1406,6 +1431,10 @@ final class NavigationBridge {
         try {
             String dur = formatDuration(s.remSeconds);
             int turnM = s.turnMeters >= 0 ? s.turnMeters : polyTurnMeters;
+            if (turnM < 0 && s.distance.isEmpty() && hasRouteInfo && polyRemMeters >= 0 && polyRemMeters <= 400
+                    && s.maneuver != IconClassifier.Maneuver.DESTINATION) {
+                turnM = polyRemMeters;
+            }
             boolean noGps = isNoGps(System.currentTimeMillis());
             String instr = stripTurnVerb(s.instruction);
             String cue = s.maneuver.cueCode;
@@ -1670,7 +1699,9 @@ final class NavigationBridge {
         if (slash >= 4) {
             r = r.substring(0, slash).trim();
         }
-        String stripped = r.replaceFirst("(?i)^(?:jl\\.?|jalan)\\s+", "").trim();
+        String stripped = r.replaceFirst("(?i)^(?:towards?|menuju|ke|at)\\s+", "")
+                .replaceFirst("(?i)^(?:jl\\.?|jalan)\\s+", "")
+                .trim();
         return stripped.length() >= 3 ? stripped : r;
     }
 

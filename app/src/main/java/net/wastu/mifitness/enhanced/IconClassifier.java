@@ -48,6 +48,9 @@ final class IconClassifier {
         }
     }
 
+    private static final Pattern ARRIVAL_DIST_RE = Pattern.compile(
+            "^(?:arrived|you\\s+have\\s+arrived|tiba|sampai)\\b",
+            Pattern.CASE_INSENSITIVE);
     private static final Pattern ARRIVAL_RE = Pattern.compile(
             "(?:^(?:your\\s+destination\\b|you\\s+have\\s+(?:arrived|reached)\\b|arriv(?:e|ed|ing)\\s+(?:at|on)\\b|tujuan\\s+anda\\b|anda\\s+telah\\s+(?:tiba|sampai)\\b)|\\b(?:destination\\s+(?:is|will\\s+be)|reach(?:ed)?\\s+(?:your\\s+)?destination)\\b)",
             Pattern.CASE_INSENSITIVE);
@@ -81,6 +84,12 @@ final class IconClassifier {
     private static final Pattern THOUSANDS_RE = Pattern.compile("[.,](?=\\d{3}$)");
 
     private IconClassifier() {
+    }
+
+    static boolean isArrivalText(String s) {
+        if (s == null || s.isEmpty()) return false;
+        String norm = s.replace('\u00a0', ' ').trim();
+        return ARRIVAL_DIST_RE.matcher(norm).find() || ARRIVAL_RE.matcher(norm).find();
     }
 
     static boolean hasTextCue(String instruction) {

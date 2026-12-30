@@ -17,7 +17,7 @@
         <div class="turnRow">
           <image class="turnIcon {{ offRoute ? 'hid' : 'vis' }}" src="{{ turnSrc }}"></image>
           <div class="distGroup {{ hasDist ? 'vis' : 'hid' }}">
-            <text class="distNum">{{ distNum }}</text>
+            <text class="distNum" style="font-size: {{ distWord ? 28 : 48 }}px;">{{ distNum }}</text>
             <text class="distUnit {{ distUnit ? 'vis' : 'hid' }}">{{ distUnit }}</text>
           </div>
           <text class="instrInline {{ !hasDist ? 'vis' : 'hid' }}">{{ displayInstr }}</text>
@@ -391,20 +391,23 @@ function iconForCue(cue) {
 
 function formatDistParts(meters, fallbackText) {
   if (meters >= 0) {
-    if (meters < 25) return { num: 'Now', unit: '', raw: 'Now', barW: 212 }
+    if (meters < 25) return { num: 'Now', unit: '', raw: 'Now', barW: 212, word: true }
     if (meters < 1000) {
       const r = Math.max(10, Math.round(meters / 10) * 10)
       const bw = r <= 200 ? Math.max(8, Math.round(212 * (1 - r / 200))) : 0
-      return { num: String(r), unit: 'm', raw: r + ' m', barW: bw }
+      return { num: String(r), unit: 'm', raw: r + ' m', barW: bw, word: false }
     }
     const km = (meters / 1000).toFixed(1)
-    return { num: km, unit: 'km', raw: km + ' km', barW: 0 }
+    return { num: km, unit: 'km', raw: km + ' km', barW: 0, word: false }
   }
   const s = String(fallbackText || '').trim()
-  if (!s) return { num: '', unit: '', raw: '', barW: 0 }
+  if (!s) return { num: '', unit: '', raw: '', barW: 0, word: false }
+  if (/^(arrived|you have arrived|tiba|sampai)\b/i.test(s)) {
+    return { num: 'Arrived', unit: '', raw: 'Arrived', barW: 0, word: true }
+  }
   const m = s.match(/^(\d+(?:[.,]\d+)?)\s*(km|m|ft|mi|yd)$/i)
-  if (m) return { num: m[1], unit: m[2].toLowerCase(), raw: m[1] + ' ' + m[2].toLowerCase(), barW: 0 }
-  return { num: s, unit: '', raw: s, barW: 0 }
+  if (m) return { num: m[1], unit: m[2].toLowerCase(), raw: m[1] + ' ' + m[2].toLowerCase(), barW: 0, word: false }
+  return { num: s, unit: '', raw: s, barW: 0, word: s.length > 4 }
 }
 
 export default {
@@ -436,6 +439,7 @@ export default {
     wrongWay: false,
     waitingMap: true,
     hasDist: false,
+    distWord: false,
     distNum: '',
     distUnit: '',
     compactDist: '',
@@ -514,7 +518,7 @@ export default {
       return
     }
     if (this.tripState !== 'active') return
-    if (now - lastKeepOnAt >= 10000) {
+    if (now - lastKeepOnAt >= 5000) {
       lastKeepOnAt = now
       setKeepOn(true)
     }
@@ -542,6 +546,15 @@ export default {
   },
 
   refreshDistance(now) {
+    if (baseCue === 'a' || /^(arrived|you have arrived|tiba|sampai)\b/i.test(String(baseDistText || '').trim())) {
+      this.hasDist = true
+      this.distWord = true
+      this.distNum = 'Arrived'
+      this.distUnit = ''
+      this.compactDist = 'Arrived'
+      this.barW = 0
+      return
+    }
     let est = -1
     if (baseTurnM >= 0) {
       const dt = Math.max(0, (now - baseTurnAt) / 1000)
@@ -549,6 +562,7 @@ export default {
     }
     const p = formatDistParts(est, baseDistText)
     this.hasDist = !!p.num
+    this.distWord = !!p.word
     this.distNum = p.num
     this.distUnit = p.unit
     this.compactDist = p.raw
@@ -556,7 +570,10 @@ export default {
   },
 
   applyManeuverDisplay() {
-    if (this.wrongWay && !this.offRoute) {
+    if (baseCue === 'a' || /^(arrived|you have arrived|tiba|sampai)\b/i.test(String(baseDistText || '').trim())) {
+      this.turnSrc = '/common/turn_w3/a.png'
+      this.displayInstr = baseInstr
+    } else if (this.wrongWay && !this.offRoute) {
       this.turnSrc = '/common/turn_w3/u.png'
       this.displayInstr = 'Turn around'
     } else {

@@ -113,6 +113,10 @@ final class AnchorMath {
             double forwardPx = Math.max(40.0, arrowY - minY);
             raw = Math.min(raw, Math.max(0.6, (turnM + 10.0) / forwardPx));
         }
+        // Avoid blank road strips when the active route lies outside the current zoomed-in viewport.
+        if (flat != null && flat.length >= 4 && !hasVisibleRoutePoint(flat, lat, lng, brg, snapMpp(raw), viewH, arrowY)) {
+            raw = Math.max(raw, 1.6);
+        }
         double nextMpp = currentMpp;
         boolean outRatio = raw / currentMpp >= ZOOM_DEADBAND;
         boolean inRatio = raw / currentMpp <= 1.0 / ZOOM_DEADBAND;
@@ -122,12 +126,19 @@ final class AnchorMath {
         return new View(nextMpp, RX0, false);
     }
 
-    private static double remainingRouteMeters(double[] flat, int n, RouteInfo ri) {
-        double d = distanceMeters(ri.projLat, ri.projLng, flat[(ri.segIdx + 1) * 2], flat[(ri.segIdx + 1) * 2 + 1]);
-        for (int i = ri.segIdx + 1; i < n - 1; i++) {
-            d += distanceMeters(flat[i * 2], flat[i * 2 + 1], flat[(i + 1) * 2], flat[(i + 1) * 2 + 1]);
+    private static boolean hasVisibleRoutePoint(double[] flat, double lat, double lng, double brg,
+                                                double mpp, int viewH, int arrowY) {
+        Anchor a = new Anchor(lat, lng, RX0, arrowY, brg, mpp);
+        int n = flat.length / 2;
+        for (int i = 0; i < n; i++) {
+            Point p = project(a, flat[i * 2], flat[i * 2 + 1]);
+            if (p.x >= 0 && p.x <= IMG_W && p.y >= 0 && p.y <= viewH) return true;
         }
-        return d;
+        return false;
+    }
+
+    private static double remainingRouteMeters(double[] flat, int n, RouteInfo ri) {
+        return ri.remainingMeters;
     }
 
     private static int fitRx(double[] flat, int startIdx, int n,
@@ -210,10 +221,11 @@ final class AnchorMath {
         final int nextTurnIdx;
         final double nextTurnAngleDeg;
         final String secondTurnCue;
+        final double remainingMeters;
 
         RouteInfo(int segIdx, double projLat, double projLng, double crossTrackM,
                   double routeBearingDeg, int nextTurnDistM, int nextTurnIdx,
-                  double nextTurnAngleDeg, String secondTurnCue) {
+                  double nextTurnAngleDeg, String secondTurnCue, double remainingMeters) {
             this.segIdx = segIdx;
             this.projLat = projLat;
             this.projLng = projLng;
@@ -223,6 +235,7 @@ final class AnchorMath {
             this.nextTurnIdx = nextTurnIdx;
             this.nextTurnAngleDeg = nextTurnAngleDeg;
             this.secondTurnCue = secondTurnCue;
+            this.remainingMeters = remainingMeters;
         }
     }
 
@@ -316,8 +329,12 @@ final class AnchorMath {
                 if (distSoFar > 5_000.0) break;
             }
         }
+        double remMeters = distanceMeters(bestProjLat, bestProjLng, flat[(bestSeg + 1) * 2], flat[(bestSeg + 1) * 2 + 1]);
+        for (int i = bestSeg + 1; i < n - 1; i++) {
+            remMeters += distanceMeters(flat[i * 2], flat[i * 2 + 1], flat[(i + 1) * 2], flat[(i + 1) * 2 + 1]);
+        }
         return new RouteInfo(bestSeg, bestProjLat, bestProjLng, crossTrackM,
-                routeBrg, nextTurnDistM, nextTurnIdx, nextTurnAngle, secondCue);
+                routeBrg, nextTurnDistM, nextTurnIdx, nextTurnAngle, secondCue, remMeters);
     }
 
     static double macroTurnAngle(double[] flat, int n, int idx, double backM, double fwdM) {

@@ -156,6 +156,10 @@ public class NavigationCoreTest {
         assertEquals(Collections.singletonList(600), IconClassifier.patternFor(IconClassifier.Maneuver.DESTINATION));
         assertEquals(Collections.singletonList(550), IconClassifier.OFF_ROUTE_PATTERN);
 
+        assertTrue(IconClassifier.isArrivalText("Arrived"));
+        assertTrue(IconClassifier.isArrivalText("Tiba"));
+        assertTrue(IconClassifier.isArrivalText("Sampai di tujuan"));
+        assertFalse(IconClassifier.isArrivalText("50 m"));
         assertTrue(IconClassifier.isCloseDistance("80\u00a0m", 100));
         assertFalse(IconClassifier.isCloseDistance("1.2 km", 220));
         assertTrue(IconClassifier.isCloseDistance("0.1 km", 100));

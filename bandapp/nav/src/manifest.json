@@ -1,8 +1,8 @@
 {
   "package": "net.wastu.mifitness.nav",
   "name": "Maps",
-  "versionName": "3.5.0",
-  "versionCode": 14,
+  "versionName": "3.6.0",
+  "versionCode": 15,
   "minAPILevel": 1,
   "icon": "/common/icon-maps-128.png",
   "deviceTypeList": ["watch"],
