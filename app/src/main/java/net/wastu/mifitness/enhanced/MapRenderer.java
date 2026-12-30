@@ -41,9 +41,11 @@ final class MapRenderer {
     private static final int ROAD_PRIMARY_COLOR = Color.parseColor("#a2bce0");
 
     private static final int ROUTE_SHADOW = Color.parseColor("#061326");
-    private static final int ROUTE_OUTLINE = Color.parseColor("#e8f1ff");
-    private static final int ROUTE_CORE = Color.parseColor("#2979ff");
-    private static final int DEST_COLOR = Color.parseColor("#ffd43b");
+    private static final int ROUTE_OUTLINE = Color.parseColor("#ffffff");
+    private static final int ROUTE_CORE = Color.parseColor("#1a73e8");
+    private static final int TURN_MARKER_COLOR = Color.parseColor("#ffd43b");
+    private static final int DEST_PIN_COLOR = Color.parseColor("#ea4335");
+    private static final int DEST_PIN_DARK = Color.parseColor("#a50e0e");
 
     private static final int JPEG_QUALITY_HIGH = 58;
     private static final int JPEG_QUALITY_MED = 42;
@@ -277,15 +279,84 @@ final class MapRenderer {
         strokePaint.setStrokeWidth(6.5f);
         c.drawPath(path, strokePaint);
 
-        if (last.x >= -12 && last.x <= AnchorMath.IMG_W + 12
-                && last.y >= -12 && last.y <= AnchorMath.IMG_H + 12) {
+        // Start marker dot when visible.
+        if (inView(first)) {
+            fillPaint.setColor(ROUTE_SHADOW);
+            c.drawCircle((float) first.x, (float) first.y, 6f, fillPaint);
             fillPaint.setColor(ROUTE_OUTLINE);
-            c.drawCircle((float) last.x, (float) last.y, 8.5f, fillPaint);
-            fillPaint.setColor(DEST_COLOR);
-            c.drawCircle((float) last.x, (float) last.y, 6f, fillPaint);
-            fillPaint.setColor(BG_COLOR);
-            c.drawCircle((float) last.x, (float) last.y, 2.2f, fillPaint);
+            c.drawCircle((float) first.x, (float) first.y, 4.5f, fillPaint);
         }
+
+        // Next upcoming turn marker ("penanda belok") along the route ahead of the anchor.
+        AnchorMath.Point turnPt = findNextTurnMarker(anchor, flatLatLng);
+        if (turnPt != null && inView(turnPt)) {
+            fillPaint.setColor(ROUTE_SHADOW);
+            c.drawCircle((float) turnPt.x, (float) turnPt.y, 9.5f, fillPaint);
+            fillPaint.setColor(ROUTE_OUTLINE);
+            c.drawCircle((float) turnPt.x, (float) turnPt.y, 8f, fillPaint);
+            fillPaint.setColor(TURN_MARKER_COLOR);
+            c.drawCircle((float) turnPt.x, (float) turnPt.y, 5.5f, fillPaint);
+            fillPaint.setColor(BG_COLOR);
+            c.drawCircle((float) turnPt.x, (float) turnPt.y, 2f, fillPaint);
+        }
+
+        // Classic Google Maps red teardrop destination pin ("penanda tujuan").
+        if (last.x >= -14 && last.x <= AnchorMath.IMG_W + 14
+                && last.y >= -14 && last.y <= AnchorMath.IMG_H + 14) {
+            drawDestinationPin(c, (float) last.x, (float) last.y);
+        }
+    }
+
+    private static boolean inView(AnchorMath.Point p) {
+        return p.x >= -12 && p.x <= AnchorMath.IMG_W + 12 && p.y >= -12 && p.y <= AnchorMath.IMG_H + 12;
+    }
+
+    private static AnchorMath.Point findNextTurnMarker(AnchorMath.Anchor a, double[] flatLatLng) {
+        int count = flatLatLng.length / 2;
+        if (count < 3) return null;
+        int closest = 0;
+        double bestDist = Double.MAX_VALUE;
+        for (int i = 0; i < count; i++) {
+            double d = AnchorMath.distanceMeters(a.clat, a.clng, flatLatLng[i * 2], flatLatLng[i * 2 + 1]);
+            if (d < bestDist) {
+                bestDist = d;
+                closest = i;
+            }
+        }
+        double traveled = 0.0;
+        for (int i = closest + 1; i < count - 1; i++) {
+            double lat0 = flatLatLng[(i - 1) * 2], lng0 = flatLatLng[(i - 1) * 2 + 1];
+            double lat1 = flatLatLng[i * 2], lng1 = flatLatLng[i * 2 + 1];
+            double lat2 = flatLatLng[(i + 1) * 2], lng2 = flatLatLng[(i + 1) * 2 + 1];
+            double seg = AnchorMath.distanceMeters(lat0, lng0, lat1, lng1);
+            traveled += seg;
+            if (traveled > 650.0) break;
+            if (traveled < 30.0) continue;
+            double segNext = AnchorMath.distanceMeters(lat1, lng1, lat2, lng2);
+            if (seg < 5.0 || segNext < 5.0) continue;
+            double b1 = AnchorMath.bearingDeg(lat0, lng0, lat1, lng1);
+            double b2 = AnchorMath.bearingDeg(lat1, lng1, lat2, lng2);
+            if (Math.abs(AnchorMath.signedAngle(b2 - b1)) >= 28.0) {
+                return AnchorMath.project(a, lat1, lng1);
+            }
+        }
+        return null;
+    }
+
+    private void drawDestinationPin(Canvas c, float x, float y) {
+        Path pin = new Path();
+        pin.moveTo(x, y);
+        pin.cubicTo(x - 10f, y - 12f, x - 11f, y - 24f, x, y - 24f);
+        pin.cubicTo(x + 11f, y - 24f, x + 10f, y - 12f, x, y);
+        pin.close();
+
+        strokePaint.setColor(ROUTE_OUTLINE);
+        strokePaint.setStrokeWidth(3.6f);
+        c.drawPath(pin, strokePaint);
+        fillPaint.setColor(DEST_PIN_COLOR);
+        c.drawPath(pin, fillPaint);
+        fillPaint.setColor(DEST_PIN_DARK);
+        c.drawCircle(x, y - 14.5f, 3.6f, fillPaint);
     }
 
     private void drawLabels(Canvas c, List<TilePlacement> tiles) {

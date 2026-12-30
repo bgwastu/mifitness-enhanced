@@ -47,7 +47,7 @@ public class SettingsActivity extends Activity {
 
     private static final String MI_FITNESS_PKG = "com.xiaomi.wearable";
     private static final String MAPS_PKG = "com.google.android.apps.maps";
-    private static final String TARGET_APP_VERSION = "v1.1.0";
+    private static final String TARGET_APP_VERSION = "v1.2.0";
 
     private static final int BG_DARK = Color.parseColor("#0b0e14");
     private static final int CARD_BG = Color.parseColor("#161b22");
@@ -122,7 +122,7 @@ public class SettingsActivity extends Activity {
 
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setPadding(dp(16), dp(42), dp(16), dp(28));
+        root.setPadding(dp(16), dp(58), dp(16), dp(28));
         scroll.addView(root);
 
         // Header
@@ -365,7 +365,7 @@ public class SettingsActivity extends Activity {
             badgeText = "Not installed";
             badgeBg = BLUE_BG;
             badgeFg = BLUE_FG;
-            detail = "One-tap upload of the companion watch app (" + TARGET_APP_VERSION + ", ~55 KB).";
+            detail = "One-tap upload of the companion watch app (" + TARGET_APP_VERSION + ").";
             btnLabel = "Install on Band 10";
         }
 
@@ -374,6 +374,9 @@ public class SettingsActivity extends Activity {
         if (installing) {
             ProgressBar bar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
             bar.setIndeterminate(stepMax <= 0);
+            bar.setProgressTintList(android.content.res.ColorStateList.valueOf(ACCENT));
+            bar.setProgressBackgroundTintList(android.content.res.ColorStateList.valueOf(CARD_BORDER));
+            bar.setIndeterminateTintList(android.content.res.ColorStateList.valueOf(ACCENT));
             if (stepMax > 0) {
                 bar.setMax(stepMax);
                 bar.setProgress(Math.min(stepCur, stepMax));
@@ -534,6 +537,9 @@ public class SettingsActivity extends Activity {
 
         Switch sw = new Switch(this);
         sw.setChecked(checked);
+        int[][] states = {{android.R.attr.state_checked}, {}};
+        sw.setTrackTintList(new android.content.res.ColorStateList(states, new int[]{Color.parseColor("#0f9d58"), Color.parseColor("#30363d")}));
+        sw.setThumbTintList(new android.content.res.ColorStateList(states, new int[]{Color.WHITE, Color.parseColor("#c9d1d9")}));
         sw.setOnCheckedChangeListener((b, v) -> onChange.accept(v));
         row.addView(sw);
         return row;

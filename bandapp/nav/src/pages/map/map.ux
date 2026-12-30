@@ -12,8 +12,11 @@
       <text class="attr {{ waitingMap ? 'hid' : 'vis' }}">OSM</text>
     </div>
 
-    <div class="card" style="top: {{ 376 + dy }}px;">
-      <text class="distLine">{{ distText }}</text>
+    <div class="card" style="top: {{ 370 + dy }}px;">
+      <div class="turnRow">
+        <image class="turnBadge {{ turnSrc ? 'vis' : 'hid' }}" src="{{ turnSrc }}"></image>
+        <text class="distLine">{{ distText }}</text>
+      </div>
       <text class="streetLine">{{ instr }}</text>
       <text class="etaLine">{{ arrival }}</text>
     </div>
@@ -45,8 +48,8 @@
 }
 .meArrow {
   position: absolute;
-  width: 28px;
-  height: 28px;
+  width: 48px;
+  height: 48px;
 }
 .clockPill {
   position: absolute;
@@ -100,35 +103,48 @@
   position: absolute;
   left: 0px;
   width: 212px;
-  height: 144px;
-  background-color: #000000;
+  height: 150px;
+  background-color: #0d652d;
+  border-top-left-radius: 18px;
+  border-top-right-radius: 18px;
   flex-direction: column;
   align-items: center;
-  padding-top: 4px;
+  padding: 8px 10px 6px 10px;
+}
+.turnRow {
+  width: 192px;
+  height: 46px;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+}
+.turnBadge {
+  width: 40px;
+  height: 40px;
+  margin-right: 6px;
 }
 .distLine {
-  width: 192px;
-  font-size: 40px;
+  font-size: 36px;
   font-weight: bold;
-  color: #ffd43b;
+  color: #ffffff;
   text-align: center;
   lines: 1;
 }
 .streetLine {
   width: 192px;
-  margin-top: 1px;
-  font-size: 21px;
+  margin-top: 2px;
+  font-size: 20px;
   font-weight: bold;
-  color: #ffffff;
+  color: #f1f8e9;
   text-align: center;
   lines: 2;
   text-overflow: ellipsis;
 }
 .etaLine {
-  width: 172px;
+  width: 178px;
   margin-top: 2px;
-  font-size: 17px;
-  color: #b8c0cc;
+  font-size: 16px;
+  color: #b7ebc6;
   text-align: center;
   lines: 1;
   text-overflow: ellipsis;
@@ -193,9 +209,10 @@ export default {
     srcB: '',
     topA: -320,
     topB: -320,
-    meX: 92,
-    meY: 256,
+    meX: 82,
+    meY: 246,
     meSrc: '/common/arrows/me_000.png',
+    turnSrc: '/common/turn_v1/s_w.png',
     clock: clockText(),
     posLost: false,
     waitingMap: true,
@@ -300,6 +317,12 @@ export default {
       this.distText = m.d || ''
       this.instr = m.i || ''
       this.arrival = (m.e || []).map((s) => String(s).replace(/\s*ETA$/, '')).join(' / ')
+      const cue = String(m.m || '').toUpperCase()
+      if (cue === 'L') this.turnSrc = '/common/turn_v1/l_w.png'
+      else if (cue === 'R') this.turnSrc = '/common/turn_v1/r_w.png'
+      else if (cue === 'U') this.turnSrc = '/common/turn_v1/u_w.png'
+      else if (cue === 'A') this.turnSrc = '/common/turn_v1/a_w.png'
+      else this.turnSrc = '/common/turn_v1/s_w.png'
     } else if (m.t === 'clock') {
       if (typeof m.o === 'number') offsetMin = m.o
       h24 = m.h24 !== false
@@ -326,7 +349,7 @@ export default {
     if (activeSlot === 'A') this.topA = top
     else if (activeSlot === 'B') this.topB = top
     const ang = arrowAngle(activeAnchor.brg, brg)
-    const box = arrowBox(p.x, p.y, top, 28)
+    const box = arrowBox(p.x, p.y, top, 48)
     this.meX = box.left
     this.meY = box.top
     this.meSrc = arrowFile(ang)
