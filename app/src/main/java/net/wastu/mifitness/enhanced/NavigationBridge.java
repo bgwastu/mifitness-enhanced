@@ -79,7 +79,7 @@ final class NavigationBridge {
     private static final double MOVE_BEARING_SPEED_MPS = 1.0;
 
     private static final Pattern TURN_VERB_PREFIX = Pattern.compile(
-            "^(?:turn|slight(?:ly)?|sharp(?:ly)?|keep|stay|bear|continue|go|belok(?:\\s+(?:tajam|sedikit))?|tetap|ambil|serong|lurus)\\b.*?(?:\\b(?:onto|into|on|ke|menuju|di)\\s+)(.+)$",
+            "^(?:at\\s+the\\s+roundabout,?\\s+|di\\s+bundaran,?\\s+)?(?:turn|exit|take|slight(?:ly)?|sharp(?:ly)?|keep|stay|bear|continue|go|belok(?:\\s+(?:tajam|sedikit))?|keluar|tetap|ambil|serong|lurus)\\b.*?(?:\\b(?:onto|into|on|ke|menuju|di)\\s+)(.+)$",
             Pattern.CASE_INSENSITIVE
     );
 
@@ -126,6 +126,7 @@ final class NavigationBridge {
 
     private static String activeSessionId;
     private static String activeNotifKey;
+    private static String currentNotifInstr = "";
     private static long lastTripSignalAt;
     private static Step currentStep;
     private static String currentTrafficColor = "";
@@ -158,6 +159,7 @@ final class NavigationBridge {
     private static boolean hasMoveBrg;
     private static boolean hasLastLoc;
     private static long lastLocAt;
+    private static long noLocSince;
     private static boolean lastNoGpsSent;
     private static long offRouteSince;
     private static boolean offRoute;
@@ -452,8 +454,9 @@ final class NavigationBridge {
             lastTripSignalAt = now;
             if (decodedIcon != null) currentIcon = decodedIcon;
             IconData useIcon = decodedIcon != null ? decodedIcon : currentIcon;
+            String effectiveInstr = pickEffectiveInstruction(instr, currentNotifInstr);
             IconClassifier.Maneuver m = IconClassifier.classify(
-                    instr,
+                    effectiveInstr,
                     useIcon != null ? useIcon.pixels : null,
                     useIcon != null ? useIcon.size : 0,
                     useIcon != null ? useIcon.size : 0,
@@ -477,6 +480,7 @@ final class NavigationBridge {
                 lastLat = lat;
                 lastLng = lng;
                 lastLocAt = now;
+                noLocSince = 0L;
                 if (lastNoGpsSent) {
                     lastNoGpsSent = false;
                     scheduleSend();
@@ -531,6 +535,8 @@ final class NavigationBridge {
                     }
                     maybePushMap(false, "");
                 }
+            } else if (noLocSince == 0L) {
+                noLocSince = now;
             }
         });
     }
@@ -582,10 +588,12 @@ final class NavigationBridge {
         Notification n = sbn.getNotification();
         if (n == null || n.extras == null) return;
         String key = sbn.getKey();
-        // Always extract live traffic segment color from ProgressStyle, even while Wear OS is active.
+        // Always extract live traffic segment color and maneuver text from ProgressStyle, even while Wear OS is active.
         TrafficInfo traffic = extractTraffic(n.extras);
+        Step parsed = parseStep(n.extras);
         MAIN.post(() -> {
             activeNotifKey = key;
+            currentNotifInstr = parsed.instruction;
             if (activeSessionId != null) lastTripSignalAt = System.currentTimeMillis();
             if (traffic != null) {
                 currentTrafficColor = traffic.currentHex;
@@ -594,15 +602,28 @@ final class NavigationBridge {
                     lastTrafficLog = traffic.summary;
                     XposedCtx.log(TAG, "Traffic updated: " + traffic.summary);
                 }
-                if (activeSessionId != null && currentStep != null) {
-                    scheduleSend();
+            }
+            if (activeSessionId != null && currentStep != null
+                    && System.currentTimeMillis() - lastWearOsAt < WEAR_FRESH_MS) {
+                String eff = pickEffectiveInstruction(currentStep.instruction, currentNotifInstr);
+                if (!eff.equals(currentStep.instruction)) {
+                    IconClassifier.Maneuver m = IconClassifier.classify(
+                            eff,
+                            currentIcon != null ? currentIcon.pixels : null,
+                            currentIcon != null ? currentIcon.size : 0,
+                            currentIcon != null ? currentIcon.size : 0,
+                            currentStep.remainingMeters);
+                    if (m != currentStep.maneuver) {
+                        currentStep = currentStep.withIconAndManeuver(currentStep.iconKey, m);
+                        maybeTriggerVibration(currentStep);
+                    }
                 }
+                scheduleSend();
             }
         });
         if (System.currentTimeMillis() - lastWearOsAt < WEAR_FRESH_MS) {
             return;
         }
-        Step parsed = parseStep(n.extras);
         IconData ic = renderIcon(ctx, n);
         MAIN.post(() -> {
             if (System.currentTimeMillis() - lastWearOsAt < WEAR_FRESH_MS) {
@@ -666,6 +687,7 @@ final class NavigationBridge {
         hasCourseAnchor = false;
         hasMoveBrg = false;
         lastLocAt = 0L;
+        noLocSince = 0L;
         lastNoGpsSent = false;
         offRouteSince = 0L;
         offRoute = false;
@@ -689,16 +711,25 @@ final class NavigationBridge {
             endSession();
             return;
         }
-        // Keep watch link alive during long straight stretches with unchanged nav text.
+        boolean noGps = isNoGps(now);
+        // Keep watch link (and vc=12 pos timer) alive when Maps throttles updates while stationary.
         if (bandReady) {
+            if (hasLastLoc && !noGps && now - lastPosAt >= 4_500L) {
+                lastPosAt = now;
+                sendJson(SparseMapProtocol.formatPosJson(lastLat, lastLng, lastBrg, lastSpd));
+            }
             sendJson("{\"t\":\"hb\"}");
         }
-        boolean noGps = lastLocAt > 0L && (now - lastLocAt > NO_GPS_MS);
         if (noGps != lastNoGpsSent) {
             lastNoGpsSent = noGps;
             scheduleSend();
         }
         MAIN.postDelayed(TRIP_WATCHDOG, TRIP_WATCHDOG_INTERVAL_MS);
+    }
+
+    private static boolean isNoGps(long now) {
+        if (noLocSince > 0L && now - noLocSince >= NO_GPS_MS) return true;
+        return lastSpd >= 2.0 && lastLocAt > 0L && (now - lastLocAt > NO_GPS_MS);
     }
 
     private static void updateRouteState(long now) {
@@ -735,6 +766,7 @@ final class NavigationBridge {
         clearLaunchedSession();
         activeSessionId = null;
         activeNotifKey = null;
+        currentNotifInstr = "";
         lastTripSignalAt = 0L;
         lastWearOsAt = 0L;
         lastBandActivityAt = 0L;
@@ -755,6 +787,7 @@ final class NavigationBridge {
         hasMoveBrg = false;
         hasLastLoc = false;
         lastLocAt = 0L;
+        noLocSince = 0L;
         lastNoGpsSent = false;
         offRouteSince = 0L;
         offRoute = false;
@@ -1321,7 +1354,7 @@ final class NavigationBridge {
         try {
             String dur = formatDuration(s.remSeconds);
             int turnM = s.turnMeters >= 0 ? s.turnMeters : polyTurnMeters;
-            boolean noGps = lastLocAt > 0L && (System.currentTimeMillis() - lastLocAt > NO_GPS_MS);
+            boolean noGps = isNoGps(System.currentTimeMillis());
             String instr = stripTurnVerb(s.instruction);
             String cue = s.maneuver.cueCode;
             // Avoid mysterious dot icon: fall back to polyline turn geometry, then straight arrow.
@@ -1334,7 +1367,9 @@ final class NavigationBridge {
             }
             if (!cue.equals(lastCueLog)) {
                 lastCueLog = cue;
-                XposedCtx.log(TAG, "Cue=" + cue + " (raw=" + s.maneuver.name() + ") instr=\"" + instr + "\" turnM=" + turnM);
+                XposedCtx.log(TAG, "Cue=" + cue + " (raw=" + s.maneuver.name()
+                        + ") polyAng=" + Math.round(polyTurnAngleDeg)
+                        + " instr=\"" + instr + "\" turnM=" + turnM);
             }
             JSONObject msg = new JSONObject()
                     .put("t", "nav")
@@ -1532,6 +1567,26 @@ final class NavigationBridge {
         if (instr == null || instr.isEmpty()) return "";
         Matcher m = TURN_VERB_PREFIX.matcher(instr.trim());
         return m.matches() ? m.group(1).trim() : instr.trim();
+    }
+
+    /** Uses Google Maps' notification verb when Wear OS sends only a bare road name, guarded by road-name match. */
+    static String pickEffectiveInstruction(String wearInstr, String notifInstr) {
+        String w = wearInstr != null ? wearInstr.trim() : "";
+        String n = notifInstr != null ? notifInstr.trim() : "";
+        if (IconClassifier.hasTextCue(w) || n.isEmpty() || !IconClassifier.hasTextCue(n)) {
+            return w;
+        }
+        if (w.isEmpty()) return n;
+        String wKey = normRoadKey(w);
+        String nKey = normRoadKey(stripTurnVerb(n));
+        if (wKey.length() >= 4 && nKey.length() >= 4 && (nKey.contains(wKey) || wKey.contains(nKey))) {
+            return n;
+        }
+        return w;
+    }
+
+    private static String normRoadKey(String s) {
+        return s.replaceAll("\\s+", "").toLowerCase(Locale.ROOT);
     }
 
     @SuppressWarnings("deprecation")

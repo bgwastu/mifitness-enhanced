@@ -22,6 +22,7 @@ final class SparseMapProtocol {
     static final int RESET_IMAGE_LIMIT = 80;
     static final int RESET_MIN_TURN_METERS = 200;
 
+    static final double PROGRESS_REDRAW_PX = 20.0;
     private AnchorMath.Anchor lastAnchor;
     private long lastImageSentAt;
     private long turnExceedSince;
@@ -53,6 +54,11 @@ final class SparseMapProtocol {
         if (!posWhy.isEmpty()) {
             turnExceedSince = 0L;
             return posWhy;
+        }
+        // Redraw periodically as the user moves forward so the traveled line doesn't linger blue behind the puck.
+        if (Math.hypot(p.x - lastAnchor.rx, p.y - lastAnchor.ry) >= PROGRESS_REDRAW_PX) {
+            turnExceedSince = 0L;
+            return "progress";
         }
         if (headingDelta > AnchorMath.TURN_LIMIT) {
             if (turnExceedSince == 0L) {

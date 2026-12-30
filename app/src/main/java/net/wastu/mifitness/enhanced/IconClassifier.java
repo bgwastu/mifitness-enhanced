@@ -68,9 +68,9 @@ final class IconClassifier {
     private static final Pattern KEEP_RIGHT_RE = Pattern.compile(
             "(?:\\b(?:keep|stay)\\s+(?:to\\s+the\\s+)?right\\b|\\b(?:tetap|ambil)\\s+(?:di\\s+)?kanan\\b)", Pattern.CASE_INSENSITIVE);
     private static final Pattern LEFT_RE = Pattern.compile(
-            "(?:\\bturn\\s+(?:to\\s+the\\s+)?left\\b|\\bbelok\\s+kiri\\b)", Pattern.CASE_INSENSITIVE);
+            "(?:\\b(?:turn|exit)\\s+(?:to\\s+the\\s+)?left\\b|\\b(?:belok|keluar)\\s+(?:ke\\s+)?kiri\\b)", Pattern.CASE_INSENSITIVE);
     private static final Pattern RIGHT_RE = Pattern.compile(
-            "(?:\\bturn\\s+(?:to\\s+the\\s+)?right\\b|\\bbelok\\s+kanan\\b)", Pattern.CASE_INSENSITIVE);
+            "(?:\\b(?:turn|exit)\\s+(?:to\\s+the\\s+)?right\\b|\\b(?:belok|keluar)\\s+(?:ke\\s+)?kanan\\b)", Pattern.CASE_INSENSITIVE);
     private static final Pattern STRAIGHT_RE = Pattern.compile(
             "(?:\\b(?:continue|go|head|keep|stay)\\s+(?:straight|on|along|toward|towards)\\b|\\bstraight\\s+ahead\\b|^head\\s+(?:north|south|east|west|northeast|northwest|southeast|southwest|utara|selatan|timur|barat)\\b|\\b(?:follow|lanjut|terus|lurus)\\b)",
             Pattern.CASE_INSENSITIVE);
@@ -83,24 +83,41 @@ final class IconClassifier {
     private IconClassifier() {
     }
 
+    static boolean hasTextCue(String instruction) {
+        return classifyText(instruction) != Maneuver.UNKNOWN;
+    }
+
+    private static Maneuver classifyText(String instruction) {
+        String norm = instruction != null ? instruction.replace('\u00a0', ' ').trim() : "";
+        if (norm.isEmpty()) return Maneuver.UNKNOWN;
+        if (ARRIVAL_RE.matcher(norm).find()) return Maneuver.DESTINATION;
+        String action = ROAD_SUFFIX_RE.split(norm, 2)[0];
+        if (action.isEmpty()) return Maneuver.UNKNOWN;
+        if (UTURN_RE.matcher(action).find()) return Maneuver.UTURN;
+        // Check explicit directions before ROUNDABOUT_RE so "At the roundabout, turn right" yields RIGHT.
+        if (SHARP_LEFT_RE.matcher(action).find()) return Maneuver.SHARP_LEFT;
+        if (SHARP_RIGHT_RE.matcher(action).find()) return Maneuver.SHARP_RIGHT;
+        if (SLIGHT_LEFT_RE.matcher(action).find()) return Maneuver.SLIGHT_LEFT;
+        if (SLIGHT_RIGHT_RE.matcher(action).find()) return Maneuver.SLIGHT_RIGHT;
+        if (KEEP_LEFT_RE.matcher(action).find()) return Maneuver.KEEP_LEFT;
+        if (KEEP_RIGHT_RE.matcher(action).find()) return Maneuver.KEEP_RIGHT;
+        boolean left = LEFT_RE.matcher(action).find();
+        boolean right = RIGHT_RE.matcher(action).find();
+        if (left && !right) return Maneuver.LEFT;
+        if (right && !left) return Maneuver.RIGHT;
+        if (ROUNDABOUT_RE.matcher(action).find()) return Maneuver.ROUNDABOUT;
+        if (STRAIGHT_RE.matcher(action).find()) return Maneuver.STRAIGHT;
+        return Maneuver.UNKNOWN;
+    }
+
     /**
-     * Classifies a step using text arrival/U-turn rules first, then icon geometry, then fallback text.
+     * Classifies a step using text rules first, then icon geometry.
      * Suppresses DESTINATION icons when remaining trip meters exceed 500 m (roundabout loop guard).
      */
     static Maneuver classify(String instruction, int[] pixels, int w, int h, int remainingMeters) {
-        String norm = instruction != null ? instruction.replace('\u00a0', ' ').trim() : "";
-        if (!norm.isEmpty() && ARRIVAL_RE.matcher(norm).find()) {
-            return Maneuver.DESTINATION;
-        }
-        String action = norm.isEmpty() ? "" : ROAD_SUFFIX_RE.split(norm, 2)[0];
-        if (!action.isEmpty() && UTURN_RE.matcher(action).find()) {
-            return Maneuver.UTURN;
-        }
-        if (!action.isEmpty()) {
-            Maneuver specific = matchSpecificText(action);
-            if (specific != Maneuver.UNKNOWN) {
-                return specific;
-            }
+        Maneuver fromText = classifyText(instruction);
+        if (fromText != Maneuver.UNKNOWN) {
+            return fromText;
         }
         if (pixels != null && w > 0 && h > 0) {
             Maneuver fromIcon = classifyPixels(pixels, w, h);
@@ -111,24 +128,6 @@ final class IconClassifier {
                 return fromIcon;
             }
         }
-        if (!action.isEmpty()) {
-            boolean left = LEFT_RE.matcher(action).find();
-            boolean right = RIGHT_RE.matcher(action).find();
-            if (left && !right) return Maneuver.LEFT;
-            if (right && !left) return Maneuver.RIGHT;
-            if (STRAIGHT_RE.matcher(action).find()) return Maneuver.STRAIGHT;
-        }
-        return Maneuver.UNKNOWN;
-    }
-
-    private static Maneuver matchSpecificText(String action) {
-        if (ROUNDABOUT_RE.matcher(action).find()) return Maneuver.ROUNDABOUT;
-        if (SHARP_LEFT_RE.matcher(action).find()) return Maneuver.SHARP_LEFT;
-        if (SHARP_RIGHT_RE.matcher(action).find()) return Maneuver.SHARP_RIGHT;
-        if (SLIGHT_LEFT_RE.matcher(action).find()) return Maneuver.SLIGHT_LEFT;
-        if (SLIGHT_RIGHT_RE.matcher(action).find()) return Maneuver.SLIGHT_RIGHT;
-        if (KEEP_LEFT_RE.matcher(action).find()) return Maneuver.KEEP_LEFT;
-        if (KEEP_RIGHT_RE.matcher(action).find()) return Maneuver.KEEP_RIGHT;
         return Maneuver.UNKNOWN;
     }
 
@@ -273,11 +272,11 @@ final class IconClassifier {
         if (edgeWidth > MAX_BOTTOM_WIDTH) {
             return Maneuver.DESTINATION;
         }
-        double delta = (topSumX / topCnt) - (botSumX / botCnt);
+        // Loop/roundabout icons can invert centroid delta in left-hand traffic; defer to text or macro polyline angle.
         if (maxEnclosedHole(mask) >= LOOP_MIN_HOLE) {
-            if (delta <= -LOOP_DELTA) return Maneuver.LEFT;
-            if (delta >= LOOP_DELTA) return Maneuver.RIGHT;
+            return Maneuver.UNKNOWN;
         }
+        double delta = (topSumX / topCnt) - (botSumX / botCnt);
         if (delta <= -TURN_DELTA) return Maneuver.LEFT;
         if (delta >= TURN_DELTA) return Maneuver.RIGHT;
 

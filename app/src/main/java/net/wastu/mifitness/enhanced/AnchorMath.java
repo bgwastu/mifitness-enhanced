@@ -170,7 +170,7 @@ final class AnchorMath {
         }
         double routeBrg = bearingDeg(bestProjLat, bestProjLng, targetLat, targetLng);
 
-        // Scan forward from projected point for upcoming turn + optional second "then" turn (<80 m after).
+        // Scan forward from projected point for upcoming turn + optional second "then" turn (25..80 m after).
         int nextTurnIdx = -1;
         int nextTurnDistM = -1;
         double nextTurnAngle = 0.0;
@@ -185,16 +185,23 @@ final class AnchorMath {
             double segIn = distanceMeters(prevLat, prevLng, curLat, curLng);
             double segOut = distanceMeters(curLat, curLng, nxtLat, nxtLng);
             if (segIn >= 5.0 && segOut >= 5.0) {
-                double ang = signedAngle(bearingDeg(curLat, curLng, nxtLat, nxtLng) - bearingDeg(prevLat, prevLng, curLat, curLng));
-                if (Math.abs(ang) >= 28.0) {
+                double localAng = signedAngle(bearingDeg(curLat, curLng, nxtLat, nxtLng) - bearingDeg(prevLat, prevLng, curLat, curLng));
+                if (Math.abs(localAng) >= 28.0) {
                     if (nextTurnIdx < 0) {
-                        nextTurnIdx = i;
-                        nextTurnDistM = (int) Math.round(distSoFar);
-                        nextTurnAngle = ang;
-                        distFromFirst = 0.0;
-                    } else if (distFromFirst > 10.0 && distFromFirst <= 80.0) {
-                        secondCue = cueForTurnAngle(ang);
-                        break;
+                        // Measure across the junction so a tiny clockwise roundabout entry swerve doesn't flip right to left.
+                        double macroAng = macroTurnAngle(flat, n, i, 25.0, 35.0);
+                        if (Math.abs(macroAng) >= 28.0) {
+                            nextTurnIdx = i;
+                            nextTurnDistM = (int) Math.round(distSoFar);
+                            nextTurnAngle = macroAng;
+                            distFromFirst = 0.0;
+                        }
+                    } else if (distFromFirst > 25.0 && distFromFirst <= 80.0) {
+                        double secondAng = macroTurnAngle(flat, n, i, 15.0, 25.0);
+                        if (Math.abs(secondAng) >= 35.0) {
+                            secondCue = cueForTurnAngle(secondAng);
+                            break;
+                        }
                     }
                 }
             }
@@ -208,6 +215,25 @@ final class AnchorMath {
         }
         return new RouteInfo(bestSeg, bestProjLat, bestProjLng, crossTrackM,
                 routeBrg, nextTurnDistM, nextTurnIdx, nextTurnAngle, secondCue);
+    }
+
+    static double macroTurnAngle(double[] flat, int n, int idx, double backM, double fwdM) {
+        double curLat = flat[idx * 2], curLng = flat[idx * 2 + 1];
+        double back = 0.0;
+        int bi = idx;
+        while (bi > 0 && back < backM) {
+            back += distanceMeters(flat[bi * 2], flat[bi * 2 + 1], flat[(bi - 1) * 2], flat[(bi - 1) * 2 + 1]);
+            bi--;
+        }
+        double fwd = 0.0;
+        int fi = idx;
+        while (fi < n - 1 && fwd < fwdM) {
+            fwd += distanceMeters(flat[fi * 2], flat[fi * 2 + 1], flat[(fi + 1) * 2], flat[(fi + 1) * 2 + 1]);
+            fi++;
+        }
+        double inBrg = bearingDeg(flat[bi * 2], flat[bi * 2 + 1], curLat, curLng);
+        double outBrg = bearingDeg(curLat, curLng, flat[fi * 2], flat[fi * 2 + 1]);
+        return signedAngle(outBrg - inBrg);
     }
 
     static String cueForTurnAngle(double signedDeg) {
