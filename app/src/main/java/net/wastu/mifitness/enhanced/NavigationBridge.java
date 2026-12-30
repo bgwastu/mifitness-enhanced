@@ -76,8 +76,8 @@ final class NavigationBridge {
     private static final long NO_GPS_MS = 25_000L;
     private static final double OFF_ROUTE_METERS = 35.0;
     private static final long OFF_ROUTE_HOLD_MS = 4_000L;
-    private static final double MIN_COURSE_MOVE_M = 4.0;
-    private static final double MOVE_BEARING_SPEED_MPS = 1.0;
+    private static final double MIN_COURSE_MOVE_M = 3.0;
+    private static final double MOVE_BEARING_SPEED_MPS = 0.6;
 
     private static final Pattern TURN_VERB_PREFIX = Pattern.compile(
             "^(?:at\\s+the\\s+roundabout,?\\s+|di\\s+bundaran,?\\s+)?(?:turn|exit|take|slight(?:ly)?|sharp(?:ly)?|keep|stay|bear|continue|go|belok(?:\\s+(?:tajam|sedikit))?|keluar|tetap|ambil|serong|lurus)\\b.*?(?:\\b(?:onto|into|on|ke|menuju|di)\\s+)(.+)$",
@@ -518,19 +518,13 @@ final class NavigationBridge {
                 if (lastSpd >= 2.0) zoomSpd = lastSpd;
                 hasLastLoc = true;
                 updateRouteState(now);
-                // Pure Google Maps driving orientation (map and arrow always locked together):
-                // - Moving: trust real GPS displacement vector (>=4 m) first, never sideways phone compass.
-                // - Stopped: trust route tangent ahead (Maps mixes phone compass into rawBrg at 0 m/s).
-                if (lastSpd >= MOVE_BEARING_SPEED_MPS && hasMoveBrg) {
+                // Pure driving/running orientation — never read rawBrg (poisoned by pocketed phone compass).
+                if (hasMoveBrg && (lastSpd >= MOVE_BEARING_SPEED_MPS || !hasRouteInfo)) {
                     lastGpsBrg = lastMoveBrg;
-                } else if (lastSpd >= MOVE_BEARING_SPEED_MPS && Double.isFinite(brg) && brg > 0.0) {
-                    lastGpsBrg = AnchorMath.normAngle(brg);
                 } else if (hasRouteInfo) {
                     lastGpsBrg = lastRouteBrg;
                 } else if (hasMoveBrg) {
                     lastGpsBrg = lastMoveBrg;
-                } else if (Double.isFinite(brg) && brg > 0.0) {
-                    lastGpsBrg = AnchorMath.normAngle(brg);
                 }
                 lastMapBrg = lastGpsBrg;
                 lastBrg = lastGpsBrg;
@@ -817,6 +811,9 @@ final class NavigationBridge {
         secondTurnCue = "";
         hasCourseAnchor = false;
         hasMoveBrg = false;
+        lastGpsBrg = 0.0;
+        lastMapBrg = 0.0;
+        lastBrg = 0.0;
         hasLastLoc = false;
         lastLocAt = 0L;
         noLocSince = 0L;

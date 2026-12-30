@@ -20,7 +20,7 @@ final class AnchorMath {
     static final double DEST_CAP_MPP = 1.6;
     static final double DEST_FIT_MAX_M = 400.0;
     static final double DEST_SLICE_TOL_M = 300.0;
-    static final int RX_SHIFT_MAX = 40;
+    static final int RX_SHIFT_MAX = 24;
     static final int PIN_TOP_SAFE = 67;   // compact clock bottom (26) + margin (8) + pin height (33)
     static final int PIN_BOT_MARGIN = 12;
     static final int STADIUM_R = 106;

@@ -61,8 +61,14 @@ export function needNew(x, y, arrowY) {
 
 export function arrowBox(x, y, top, size, dockTop) {
   const h = size / 2
-  const cx = Math.min(Math.max(x, ARROW_X_MIN), ARROW_X_MAX)
-  const cy = Math.min(Math.max(y + top, h), dockTop - h)
+  const minY = h + 26
+  const maxY = dockTop - h - 4
+  const cy = Math.min(Math.max(y + top, minY), maxY)
+  const dTop = Math.max(0, 106 - cy)
+  const halfCurve = Math.sqrt(Math.max(0, 106 * 106 - dTop * dTop))
+  const minX = Math.max(h + 6, 106 - halfCurve + h + 4)
+  const maxX = Math.min(IMG_W - h - 6, 106 + halfCurve - h - 4)
+  const cx = minX <= maxX ? Math.min(Math.max(x, minX), maxX) : RX0
   return { left: Math.round(cx - h), top: Math.round(cy - h) }
 }
 

@@ -45,17 +45,17 @@ public class NavigationCoreTest {
         AnchorMath.Layout l = AnchorMath.layoutFor(520);
         double[] r = {lat0, lng0, lat0 + dLat(80), lng0, lat0 + dLat(80), lng0 + dLng(lat0, 122)};
 
-        // 18:15 geometry: tightens from 1.6 -> 1.25 with rx shifted left.
+        // 18:15 geometry: tightens from 1.6 -> 1.25 with rx shifted left within +-24 px.
         AnchorMath.View v1 = AnchorMath.planView(r, lat0, lng0, 0, 8, 80, 146, false, 1.6, false, 10_000, l.viewH, l.arrowY);
         assertTrue(v1.dest);
         assertEquals(1.25, v1.mpp, 1e-6);
-        assertTrue(v1.rx >= 66 && v1.rx <= 96);
+        assertTrue(v1.rx >= 82 && v1.rx <= 96);
 
-        // 18:16 geometry: stays at 1.0 with rx shifted to ~70 so the pin stays on screen.
-        AnchorMath.View v2 = AnchorMath.planView(r, lat0, lng0, 0, 8, 80, 146, false, 1.0, false, 10_000, l.viewH, l.arrowY);
+        // 18:16 geometry: widens 1.0 -> 1.25 with rx shifted within +-24 px so the pin stays safely inside the curve.
+        AnchorMath.View v2 = AnchorMath.planView(r, lat0, lng0, 0, 8, 80, 146, false, 1.0, true, 10_000, l.viewH, l.arrowY);
         assertTrue(v2.dest);
-        assertEquals(1.0, v2.mpp, 1e-6);
-        assertTrue(v2.rx >= 66 && v2.rx <= 72);
+        assertEquals(1.25, v2.mpp, 1e-6);
+        assertTrue(v2.rx >= 82 && v2.rx <= 96);
     }
 
     @Test

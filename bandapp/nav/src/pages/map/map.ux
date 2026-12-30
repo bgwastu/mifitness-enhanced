@@ -715,7 +715,7 @@ export default {
     drTimer = setTimeout(() => {
       if (this.tripState === 'active' && !linkLost && lastPos && activeAnchor) {
         const dt = (Date.now() - lastPosAt) / 1000
-        if (dt > 0 && dt <= 1.5 && lastPos.spd > 0.5) {
+        if (dt > 0 && dt <= 0.4 && lastPos.spd > 0.5) {
           const est = advance(lastPos.lat, lastPos.lng, lastPos.brg, lastPos.spd, dt)
           this.updatePose(est.lat, est.lng, lastPos.brg)
         }

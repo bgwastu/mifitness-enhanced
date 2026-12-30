@@ -29,9 +29,9 @@ final class MapRenderer {
     private static final int WATER_COLOR = Color.parseColor("#0c1a24");
     private static final int GRID_COLOR = Color.parseColor("#161616");
 
-    private static final int ROAD_SERVICE_COLOR = Color.parseColor("#2e2e2e");
+    private static final int ROAD_SERVICE_COLOR = Color.parseColor("#343434");
     private static final int ROAD_MINOR_COLOR = Color.parseColor("#545454");
-    private static final int ROAD_TERTIARY_COLOR = Color.parseColor("#6a6a6a");
+    private static final int ROAD_TERTIARY_COLOR = Color.parseColor("#6e6e6e");
     private static final int ROAD_SECONDARY_COLOR = Color.parseColor("#8a8a8a");
     private static final int ROAD_PRIMARY_COLOR = Color.parseColor("#a8a8a8");
 
@@ -181,11 +181,11 @@ final class MapRenderer {
         strokePaint.setStrokeWidth(2.0f);
         for (TilePlacement tp : tiles) drawLines(c, tp.tile.waterways, tp.matrix, 0);
 
-        drawRoadBand(c, tiles, MvtDecoder.ROAD_SERVICE, MvtDecoder.ROAD_SERVICE, ROAD_SERVICE_COLOR, 1.5f);
-        drawRoadBand(c, tiles, MvtDecoder.ROAD_MINOR, MvtDecoder.ROAD_MINOR, ROAD_MINOR_COLOR, 2.5f);
-        drawRoadBand(c, tiles, MvtDecoder.ROAD_TERTIARY, MvtDecoder.ROAD_TERTIARY, ROAD_TERTIARY_COLOR, 4.0f);
-        drawRoadBand(c, tiles, MvtDecoder.ROAD_SECONDARY, MvtDecoder.ROAD_SECONDARY, ROAD_SECONDARY_COLOR, 5.5f);
-        drawRoadBand(c, tiles, MvtDecoder.ROAD_PRIMARY, MvtDecoder.ROAD_MOTORWAY, ROAD_PRIMARY_COLOR, 7.0f);
+        drawRoadBand(c, tiles, MvtDecoder.ROAD_SERVICE, MvtDecoder.ROAD_SERVICE, ROAD_SERVICE_COLOR, 3.0f);
+        drawRoadBand(c, tiles, MvtDecoder.ROAD_MINOR, MvtDecoder.ROAD_MINOR, ROAD_MINOR_COLOR, 5.0f);
+        drawRoadBand(c, tiles, MvtDecoder.ROAD_TERTIARY, MvtDecoder.ROAD_TERTIARY, ROAD_TERTIARY_COLOR, 7.5f);
+        drawRoadBand(c, tiles, MvtDecoder.ROAD_SECONDARY, MvtDecoder.ROAD_SECONDARY, ROAD_SECONDARY_COLOR, 10.0f);
+        drawRoadBand(c, tiles, MvtDecoder.ROAD_PRIMARY, MvtDecoder.ROAD_MOTORWAY, ROAD_PRIMARY_COLOR, 12.5f);
     }
 
     private void drawRoadBand(Canvas c, List<TilePlacement> tiles,
@@ -281,22 +281,54 @@ final class MapRenderer {
             c.drawPath(done, strokePaint);
         }
 
-        // Active upcoming route: pure black casing + crisp route blue core.
+        // Active upcoming route: start 6 px ahead with BUTT cap so blue never peeks behind the chevron notch.
         Path active = new Path();
-        active.moveTo((float) proj.x, (float) proj.y);
+        double rem = 0.0;
+        AnchorMath.Point prevPt = proj;
         for (int i = splitSeg + 1; i < n; i++) {
-            active.lineTo((float) pts[i].x, (float) pts[i].y);
+            rem += Math.hypot(pts[i].x - prevPt.x, pts[i].y - prevPt.y);
+            prevPt = pts[i];
+        }
+        if (rem <= 24.0) {
+            active.moveTo((float) proj.x, (float) proj.y);
+            for (int i = splitSeg + 1; i < n; i++) active.lineTo((float) pts[i].x, (float) pts[i].y);
+        } else {
+            double skip = 6.0;
+            boolean started = false;
+            prevPt = proj;
+            for (int i = splitSeg + 1; i < n; i++) {
+                double seg = Math.hypot(pts[i].x - prevPt.x, pts[i].y - prevPt.y);
+                if (!started) {
+                    if (skip <= seg && seg > 1e-6) {
+                        double f = skip / seg;
+                        active.moveTo((float) (prevPt.x + (pts[i].x - prevPt.x) * f),
+                                (float) (prevPt.y + (pts[i].y - prevPt.y) * f));
+                        active.lineTo((float) pts[i].x, (float) pts[i].y);
+                        started = true;
+                    } else {
+                        skip -= seg;
+                    }
+                } else {
+                    active.lineTo((float) pts[i].x, (float) pts[i].y);
+                }
+                prevPt = pts[i];
+            }
+            if (!started) active.moveTo((float) proj.x, (float) proj.y);
+        }
+        for (int i = splitSeg + 1; i < n; i++) {
             if (inView(pts[i])) {
                 reserved.add(new RectF((float) pts[i].x - 10f, (float) pts[i].y - 10f,
                         (float) pts[i].x + 10f, (float) pts[i].y + 10f));
             }
         }
+        strokePaint.setStrokeCap(Paint.Cap.BUTT);
         strokePaint.setColor(ROUTE_CASING);
-        strokePaint.setStrokeWidth(14.0f);
+        strokePaint.setStrokeWidth(15.0f);
         c.drawPath(active, strokePaint);
         strokePaint.setColor(ROUTE_CORE);
-        strokePaint.setStrokeWidth(10.0f);
+        strokePaint.setStrokeWidth(11.0f);
         c.drawPath(active, strokePaint);
+        strokePaint.setStrokeCap(Paint.Cap.ROUND);
 
         // Directional white turn arrow along the route at the upcoming turn.
         if (info != null && info.nextTurnIdx > 0 && info.nextTurnIdx < n - 1) {
