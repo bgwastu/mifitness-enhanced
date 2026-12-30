@@ -21,6 +21,7 @@ final class NotificationHooks {
         }
 
         AlarmBridge.install(classLoader);
+        NavigationBridge.install(classLoader);
 
         try {
             XposedHelpers.findAndHookMethod(serviceClass, "onNotificationPosted", StatusBarNotification.class, new XC_MethodHook() {
@@ -35,6 +36,11 @@ final class NotificationHooks {
                         if (AlarmBridge.isFiringClockAlarm(sbn)) {
                             // Mi Fitness drops ongoing notifications anyway; route it to the band alarm instead
                             AlarmBridge.onAlarmFiring(service, sbn);
+                            param.setResult(null);
+                            return;
+                        }
+                        if (NavigationBridge.isNavigationNotification(sbn)) {
+                            NavigationBridge.onNavigationPosted(service, sbn);
                             param.setResult(null);
                             return;
                         }
@@ -55,6 +61,7 @@ final class NotificationHooks {
                                 StatusBarNotification sbn = (StatusBarNotification) param.args[0];
                                 if (sbn != null) {
                                     AlarmBridge.onNotificationRemoved(sbn);
+                                    NavigationBridge.onNavigationRemoved(sbn);
                                 }
                             } catch (Throwable t) {
                                 XposedBridge.log(TAG + "onNotificationRemoved hook failed: " + t);
