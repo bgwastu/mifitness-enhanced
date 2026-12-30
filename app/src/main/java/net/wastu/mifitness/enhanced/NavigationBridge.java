@@ -52,6 +52,7 @@ final class NavigationBridge {
     private static final String SELF_PKG = "net.wastu.mifitness.enhanced";
     private static final String STATE_PREFS = "mifitness_enhanced_nav_state";
     private static final String KEY_LAUNCHED_SESSION = "launched_session_id";
+    private static final String ROUTE_CACHE_FILE = "mfe_last_route.bin";
 
     private static final String EXTRA_CHIP = "android.shortCriticalText";
     private static final String EXTRA_PKG = "param_basic_info_package_name";
@@ -125,6 +126,7 @@ final class NavigationBridge {
     private static Boolean cachedVib259Supported;
 
     private static String activeSessionId;
+    private static long activeSessionStartedAt;
     private static String activeNotifKey;
     private static String currentNotifInstr = "";
     private static long lastTripSignalAt;
@@ -143,6 +145,7 @@ final class NavigationBridge {
     private static String pendingVibCue = "";
 
     private static double[] currentRoute;
+    private static long routeCacheTriedSid;
     private static boolean routeDirty;
     private static boolean hasRouteInfo;
     private static double lastRouteBrg;
@@ -423,7 +426,9 @@ final class NavigationBridge {
             if (activeSessionId != null) lastTripSignalAt = now;
             if (poly != null && poly.length >= 4) {
                 currentRoute = poly;
+                routeCacheTriedSid = sid;
                 routeDirty = true;
+                saveRouteCache(sid, poly);
                 XposedCtx.log(TAG, "Wear route received: " + (poly.length / 2) + " pts (sid=" + sid + ")");
                 if (hasLastLoc) {
                     maybePushMap(false, "");
@@ -471,6 +476,15 @@ final class NavigationBridge {
             if (starting) {
                 resetForNewTrip(sessionId);
                 ensureReadyAndLaunch();
+            }
+            if (currentRoute == null && routeCacheTriedSid != sid) {
+                routeCacheTriedSid = sid;
+                double[] cached = loadRouteCache(sid);
+                if (cached != null) {
+                    currentRoute = cached;
+                    routeDirty = true;
+                    XposedCtx.log(TAG, "Restored cached route: " + (cached.length / 2) + " pts (sid=" + sid + ")");
+                }
             }
             currentStep = next;
             maybeTriggerVibration(next);
@@ -629,6 +643,10 @@ final class NavigationBridge {
             if (System.currentTimeMillis() - lastWearOsAt < WEAR_FRESH_MS) {
                 return;
             }
+            // Don't let a notification refresh during a long red light wipe active Wear OS state (moveBrg, route, map anchor).
+            if (activeSessionId != null && activeSessionId.startsWith("wear:")) {
+                return;
+            }
             lastTripSignalAt = System.currentTimeMillis();
             if (ic != null) currentIcon = ic;
             IconData useIcon = ic != null ? ic : currentIcon;
@@ -695,7 +713,8 @@ final class NavigationBridge {
         currentTrafficColor = "";
         currentTrafficDots = null;
         MAP_PROTO.resetSession();
-        lastTripSignalAt = System.currentTimeMillis();
+        activeSessionStartedAt = System.currentTimeMillis();
+        lastTripSignalAt = activeSessionStartedAt;
         MAIN.removeCallbacks(TRIP_WATCHDOG);
         MAIN.postDelayed(TRIP_WATCHDOG, TRIP_WATCHDOG_INTERVAL_MS);
         pendingLaunch = shouldAutoLaunch(sessionId);
@@ -765,6 +784,7 @@ final class NavigationBridge {
         MAIN.removeCallbacks(TRIP_WATCHDOG);
         clearLaunchedSession();
         activeSessionId = null;
+        activeSessionStartedAt = 0L;
         activeNotifKey = null;
         currentNotifInstr = "";
         lastTripSignalAt = 0L;
@@ -779,6 +799,8 @@ final class NavigationBridge {
         pendingVibCue = "";
         pendingLaunch = false;
         currentRoute = null;
+        routeCacheTriedSid = 0L;
+        deleteRouteCache();
         hasRouteInfo = false;
         polyTurnMeters = -1;
         polyTurnAngleDeg = 0.0;
@@ -929,7 +951,7 @@ final class NavigationBridge {
                 lastPosAt = System.currentTimeMillis();
                 sendJson(SparseMapProtocol.formatPosJson(lastLat, lastLng, lastBrg, lastSpd));
             }
-            if (!alreadySendingFirst && hasLastLoc && currentRoute != null) {
+            if (!alreadySendingFirst && canRenderMap()) {
                 activeImgId = -1L;
                 activeImgStartedAt = 0L;
                 activeImgInFlight = 0;
@@ -951,7 +973,7 @@ final class NavigationBridge {
                 return;
             }
             bandReady = true;
-            if (hasLastLoc && currentRoute != null) {
+            if (canRenderMap()) {
                 maybePushMap(true, obj.optString("why", "stale"));
             }
         } else if ("imgack".equals(type)) {
@@ -962,7 +984,7 @@ final class NavigationBridge {
             activeImgStartedAt = 0L;
             activeImgInFlight = 0;
             pendingChunks.clear();
-            if ("imgok".equals(type) && refreshWhenIdle && bandReady && activeSessionId != null && hasLastLoc && currentRoute != null) {
+            if ("imgok".equals(type) && refreshWhenIdle && bandReady && activeSessionId != null && canRenderMap()) {
                 refreshWhenIdle = false;
                 MAP_PROTO.resetSession();
                 maybePushMap(true, "none");
@@ -970,8 +992,15 @@ final class NavigationBridge {
         }
     }
 
+    private static boolean canRenderMap() {
+        if (!hasLastLoc) return false;
+        if (currentRoute != null) return true;
+        // Never freeze on an old JPEG if a route corridor missed a process restart.
+        return activeSessionStartedAt > 0L && (System.currentTimeMillis() - activeSessionStartedAt > 3_000L);
+    }
+
     private static void maybePushMap(boolean forceReq, String reqWhy) {
-        if (!bandReady || activeSessionId == null || currentRoute == null || !hasLastLoc) return;
+        if (!bandReady || activeSessionId == null || !canRenderMap()) return;
         long now = System.currentTimeMillis();
         if (activeImgId != -1L) {
             if (now - activeImgStartedAt > IMG_TIMEOUT_MS) {
@@ -1004,7 +1033,7 @@ final class NavigationBridge {
             long t0 = System.currentTimeMillis();
             try {
                 MapRenderer.RenderResult res = MAP_RENDERER.render(anchor, routeCopy, uLat, uLng, () -> MAIN.post(() -> {
-                    if (bandReady && activeSessionId != null && hasLastLoc && currentRoute != null && !lastFrameHadTiles) {
+                    if (bandReady && activeSessionId != null && canRenderMap() && !lastFrameHadTiles) {
                         if (activeImgId != -1L) {
                             refreshWhenIdle = true;
                         } else {
@@ -1472,6 +1501,47 @@ final class NavigationBridge {
         if (sp != null) sp.edit().remove(KEY_LAUNCHED_SESSION).apply();
     }
 
+    private static void saveRouteCache(long sid, double[] poly) {
+        Context ctx = appContext;
+        if (ctx == null || poly == null || poly.length < 4) return;
+        java.io.File f = new java.io.File(ctx.getCacheDir(), ROUTE_CACHE_FILE);
+        try (java.io.DataOutputStream out = new java.io.DataOutputStream(
+                new java.io.BufferedOutputStream(new java.io.FileOutputStream(f)))) {
+            out.writeLong(sid);
+            out.writeInt(poly.length);
+            for (double v : poly) out.writeDouble(v);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private static double[] loadRouteCache(long sid) {
+        Context ctx = appContext;
+        if (ctx == null) return null;
+        java.io.File f = new java.io.File(ctx.getCacheDir(), ROUTE_CACHE_FILE);
+        if (!f.isFile()) return null;
+        try (java.io.DataInputStream in = new java.io.DataInputStream(
+                new java.io.BufferedInputStream(new java.io.FileInputStream(f)))) {
+            long savedSid = in.readLong();
+            if (savedSid != sid) return null;
+            int len = in.readInt();
+            if (len < 4 || len > 20_000 || (len % 2) != 0) return null;
+            double[] poly = new double[len];
+            for (int i = 0; i < len; i++) poly[i] = in.readDouble();
+            return poly;
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    private static void deleteRouteCache() {
+        Context ctx = appContext;
+        if (ctx == null) return;
+        try {
+            new java.io.File(ctx.getCacheDir(), ROUTE_CACHE_FILE).delete();
+        } catch (Throwable ignored) {
+        }
+    }
+
     private static Object makeXmsCallback(ClassLoader cl, String label) {
         return Proxy.newProxyInstance(cl, new Class<?>[]{xms.callbackClass}, (proxy, method, args) -> {
             String name = method.getName();
@@ -1533,7 +1603,7 @@ final class NavigationBridge {
         if (text.isEmpty()) {
             String[] lead = splitLeadingDistance(title);
             distance = !chip.isEmpty() ? chip : lead[0];
-            instruction = chip.isEmpty() && !lead[0].isEmpty() ? lead[1] : title;
+            instruction = !lead[0].isEmpty() ? lead[1] : title;
             if (!sub.isEmpty()) eta.add(sub);
         } else {
             distance = title;
