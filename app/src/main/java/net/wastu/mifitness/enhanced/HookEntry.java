@@ -35,7 +35,7 @@ public class HookEntry extends XposedModule {
             NotificationHooks.install(cl, param.getApplicationInfo().sourceDir);
         } else if (TARGET_MAPS.equals(pkg)) {
             loadRemoteConfig();
-            MapsWearProbe.install(param.getClassLoader(), param.getApplicationInfo().sourceDir);
+            MapsWearHook.install(param.getClassLoader(), param.getApplicationInfo().sourceDir);
         }
     }
 

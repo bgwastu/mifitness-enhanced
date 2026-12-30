@@ -1,4 +1,4 @@
-package net.wastu.mifitness.map;
+package net.wastu.mifitness.enhanced;
 
 /**
  * Pure-Java port of TanDuy274/BandNav's anchor.js math for sparse 212x720 heading-up

@@ -13,4 +13,4 @@ dependencyResolutionManagement {
     }
 }
 rootProject.name = "mifitness-enhanced"
-include ':app', ':map-companion'
+include ':app'

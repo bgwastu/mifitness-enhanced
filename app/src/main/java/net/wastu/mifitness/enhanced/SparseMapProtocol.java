@@ -1,4 +1,4 @@
-package net.wastu.mifitness.map;
+package net.wastu.mifitness.enhanced;
 
 import java.util.ArrayList;
 import java.util.Base64;

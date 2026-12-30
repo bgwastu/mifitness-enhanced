@@ -1,4 +1,4 @@
-package net.wastu.mifitness.map;
+package net.wastu.mifitness.enhanced;
 
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
@@ -7,11 +7,11 @@ import android.graphics.Paint;
 import android.graphics.Path;
 
 import java.io.ByteArrayOutputStream;
-import java.util.List;
 
 /**
- * Renders muted 212x720 heading-up route background JPEGs (10-15 KB) with pure Android Canvas.
- * Draws NO position marker (the band overlays a pre-rotated 28x28 arrow at y=270).
+ * Pure Android Canvas 212x720 heading-up sparse-map JPEG renderer (~10-15 KB, ~610 KB transient
+ * bitmap recycled immediately). Draws Google Maps' exact route polyline with NO position marker
+ * (the band overlays a pre-rotated 28x28 arrow at y=270).
  */
 final class MapRenderer {
 
@@ -47,12 +47,11 @@ final class MapRenderer {
         destPaint.setStyle(Paint.Style.FILL);
     }
 
-    byte[] render(AnchorMath.Anchor anchor, List<double[]> routeLatLng) {
+    byte[] render(AnchorMath.Anchor anchor, double[] flatLatLng) {
         Bitmap bmp = Bitmap.createBitmap(AnchorMath.IMG_W, AnchorMath.IMG_H, Bitmap.Config.ARGB_8888);
         Canvas c = new Canvas(bmp);
         c.drawColor(BG_COLOR);
 
-        // Subtle muted reference grid (helps perceive movement and dead-reckoning)
         for (int x = 26; x < AnchorMath.IMG_W; x += 40) {
             c.drawLine(x, 0, x, AnchorMath.IMG_H, gridPaint);
         }
@@ -60,23 +59,19 @@ final class MapRenderer {
             c.drawLine(0, y, AnchorMath.IMG_W, y, gridPaint);
         }
 
-        if (routeLatLng != null && routeLatLng.size() >= 2) {
+        if (flatLatLng != null && flatLatLng.length >= 4) {
             Path path = new Path();
-            boolean started = false;
-            AnchorMath.Point last = null;
-            for (double[] pt : routeLatLng) {
-                AnchorMath.Point p = AnchorMath.project(anchor, pt[0], pt[1]);
-                if (!started) {
-                    path.moveTo((float) p.x, (float) p.y);
-                    started = true;
-                } else {
-                    path.lineTo((float) p.x, (float) p.y);
-                }
+            AnchorMath.Point first = AnchorMath.project(anchor, flatLatLng[0], flatLatLng[1]);
+            path.moveTo((float) first.x, (float) first.y);
+            AnchorMath.Point last = first;
+            for (int i = 2; i < flatLatLng.length; i += 2) {
+                AnchorMath.Point p = AnchorMath.project(anchor, flatLatLng[i], flatLatLng[i + 1]);
+                path.lineTo((float) p.x, (float) p.y);
                 last = p;
             }
             c.drawPath(path, outlinePaint);
             c.drawPath(path, routePaint);
-            if (last != null && last.x >= -10 && last.x <= AnchorMath.IMG_W + 10
+            if (last.x >= -10 && last.x <= AnchorMath.IMG_W + 10
                     && last.y >= -10 && last.y <= AnchorMath.IMG_H + 10) {
                 c.drawCircle((float) last.x, (float) last.y, 7f, outlinePaint);
                 c.drawCircle((float) last.x, (float) last.y, 6f, destPaint);
