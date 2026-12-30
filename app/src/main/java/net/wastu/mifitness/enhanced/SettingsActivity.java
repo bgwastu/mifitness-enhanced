@@ -21,6 +21,7 @@ import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.ScrollView;
+import android.widget.Switch;
 import android.widget.TextView;
 
 import androidx.annotation.NonNull;
@@ -339,6 +340,56 @@ public class SettingsActivity extends Activity {
             btn.setOnClickListener(v -> startInstall());
             cardBody.addView(btn);
         }
+
+        cardBody.addView(divider());
+        cardBody.addView(alarmSyncRow(svc));
+    }
+
+    private LinearLayout alarmSyncRow(XposedService svc) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(0, dp(10), 0, dp(10));
+
+        TextView label = text("Alarm & Timer Sync", 15, TEXT_MAIN, true);
+        label.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        row.addView(label);
+
+        Switch sw = new Switch(this);
+        boolean enabled = true;
+        boolean writable = false;
+        if (svc != null) {
+            try {
+                enabled = svc.getRemotePreferences(NavConfig.PREFS_NAME)
+                        .getBoolean(NavConfig.PREF_ALARM_SYNC, true);
+                writable = true;
+            } catch (Throwable ignored) {
+            }
+        }
+        sw.setChecked(enabled);
+        sw.setEnabled(writable);
+        int[][] states = new int[][]{
+                new int[]{android.R.attr.state_checked},
+                new int[]{}
+        };
+        sw.setThumbTintList(new ColorStateList(states, new int[]{TEXT_MAIN, TEXT_SUB}));
+        sw.setTrackTintList(new ColorStateList(states, new int[]{GREEN_FG, CARD_BORDER}));
+        if (writable) {
+            final XposedService target = svc;
+            sw.setOnCheckedChangeListener((buttonView, isChecked) -> {
+                try {
+                    target.getRemotePreferences(NavConfig.PREFS_NAME)
+                            .edit()
+                            .putBoolean(NavConfig.PREF_ALARM_SYNC, isChecked)
+                            .apply();
+                } catch (Throwable t) {
+                    errorText = t.getMessage() != null ? t.getMessage() : "Failed saving preference";
+                    render();
+                }
+            });
+        }
+        row.addView(sw);
+        return row;
     }
 
     private void startInstall() {

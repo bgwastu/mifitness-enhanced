@@ -25,7 +25,7 @@ final class NotificationHooks {
                         NotificationListenerService service = (NotificationListenerService) chain.getThisObject();
                         StatusBarNotification sbn = (StatusBarNotification) chain.getArg(0);
                         if (sbn != null) {
-                            if (AlarmBridge.isFiringClockAlarm(sbn)) {
+                            if (AlarmBridge.isFiringAlarmOrTimer(sbn)) {
                                 AlarmBridge.onAlarmFiring(service, sbn);
                                 return null;
                             }

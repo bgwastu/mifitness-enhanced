@@ -22,12 +22,15 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * Makes the band ring for Google Clock alarms and expired timers (ported to libxposed API 102).
+ * Syncs firing alarms and expired timers from any clock/timer app to the watch (libxposed API 102).
  */
 final class AlarmBridge {
 
     private static final String TAG = "MiFitnessEnhanced/Alarm";
-    private static final String CLOCK_PKG = "com.google.android.deskclock";
+    private static final String MI_FITNESS_PKG = "com.xiaomi.wearable";
+    private static final String SELF_PKG = "net.wastu.mifitness.enhanced";
+    private static final String[] SNOOZE_KEYS = {"snooze", "add", "+", "tunda"};
+    private static final String[] DISMISS_KEYS = {"dismiss", "stop", "off", "hentikan", "matikan", "berhenti"};
     private static final String ALARM_SERVICE_CLASS = "com.xiaomi.fitness.devicesettings.common.alarm.AlarmConsoleService";
     private static final String CONSOLE_ALARM_CLASS = "com.android.deskclock.console.ConsoleAlarm";
 
@@ -102,12 +105,64 @@ final class AlarmBridge {
         }
     }
 
-    static boolean isFiringClockAlarm(StatusBarNotification sbn) {
-        if (!CLOCK_PKG.equals(sbn.getPackageName())) {
+    static boolean isEnabled() {
+        io.github.libxposed.api.XposedModule mod = XposedCtx.module();
+        if (mod == null) return true;
+        try {
+            return mod.getRemotePreferences(NavConfig.PREFS_NAME)
+                    .getBoolean(NavConfig.PREF_ALARM_SYNC, true);
+        } catch (Throwable ignored) {
+            return true;
+        }
+    }
+
+    static boolean isFiringAlarmOrTimer(StatusBarNotification sbn) {
+        if (sbn == null || !isEnabled()) {
+            return false;
+        }
+        String pkg = sbn.getPackageName();
+        if (MI_FITNESS_PKG.equals(pkg) || SELF_PKG.equals(pkg)) {
             return false;
         }
         Notification n = sbn.getNotification();
-        return n != null && Notification.CATEGORY_ALARM.equals(n.category) && n.fullScreenIntent != null;
+        if (n == null || !Notification.CATEGORY_ALARM.equals(n.category)) {
+            return false;
+        }
+        if (n.fullScreenIntent != null) {
+            return true;
+        }
+        if (hasActiveCountdown(n)) {
+            return false;
+        }
+        boolean insistent = (n.flags & Notification.FLAG_INSISTENT) != 0;
+        boolean ongoing = (n.flags & Notification.FLAG_ONGOING_EVENT) != 0;
+        return (insistent || ongoing) && hasAnyAction(n, DISMISS_KEYS);
+    }
+
+    private static boolean hasActiveCountdown(Notification n) {
+        Bundle e = n.extras;
+        if (e == null) return false;
+        boolean show = e.getBoolean(Notification.EXTRA_SHOW_CHRONOMETER, false);
+        boolean down = e.getBoolean("android.chronometerCountDown", false);
+        return show && down && n.when > System.currentTimeMillis() + 1_500L;
+    }
+
+    private static boolean hasAnyAction(Notification n, String[] keys) {
+        if (n.actions == null) return false;
+        for (Notification.Action a : n.actions) {
+            if (matchesAny(a.title, keys)) return true;
+        }
+        return false;
+    }
+
+    private static boolean matchesAny(CharSequence title, String[] keys) {
+        if (title == null) return false;
+        String lower = title.toString().trim().toLowerCase(Locale.ROOT);
+        for (String k : keys) {
+            if (lower.startsWith("+") && "+".equals(k)) return true;
+            if (!"+".equals(k) && lower.contains(k)) return true;
+        }
+        return false;
     }
 
     static void onAlarmFiring(NotificationListenerService listener, StatusBarNotification sbn) {
@@ -126,13 +181,14 @@ final class AlarmBridge {
             int id = activeId;
             long when = sbn.getNotification().when > 0 ? sbn.getNotification().when : System.currentTimeMillis();
             String label = labelOf(sbn.getNotification());
-            XposedCtx.log(TAG, "Clock alarm firing: " + sbn.getKey() + " -> band alarm " + id + " \"" + label + "\"");
+            XposedCtx.log(TAG, "Alarm/timer firing (" + sbn.getPackageName() + "): "
+                    + sbn.getKey() + " -> watch alarm " + id + " \"" + label + "\"");
             withAlarmService(context, () -> alertBand(id, when, label));
         });
     }
 
     static void onNotificationRemoved(StatusBarNotification sbn) {
-        if (!CLOCK_PKG.equals(sbn.getPackageName())) {
+        if (sbn == null) {
             return;
         }
         MAIN.post(() -> {
@@ -292,8 +348,10 @@ final class AlarmBridge {
         if (metrics instanceof List && !((List<?>) metrics).isEmpty()
                 && ((List<?>) metrics).get(0) instanceof Bundle) {
             CharSequence label = ((Bundle) ((List<?>) metrics).get(0)).getCharSequence("label");
-            return label != null && label.length() > 0 ? label.toString() : "Timer";
+            if (label != null && label.length() > 0) return label.toString();
         }
+        CharSequence text = extras.getCharSequence(Notification.EXTRA_TEXT);
+        if (text != null && text.length() > 0) return text.toString();
         return "Alarm";
     }
 
@@ -302,10 +360,9 @@ final class AlarmBridge {
         Notification.Action snoozeAction = null;
         Notification.Action dismissAction = null;
         for (Notification.Action action : n.actions) {
-            String title = action.title != null ? action.title.toString().toLowerCase(Locale.ROOT) : "";
-            if (title.contains("snooze") || title.startsWith("add") || title.startsWith("+")) {
+            if (matchesAny(action.title, SNOOZE_KEYS)) {
                 snoozeAction = action;
-            } else if (title.contains("dismiss") || title.contains("stop")) {
+            } else if (matchesAny(action.title, DISMISS_KEYS)) {
                 dismissAction = action;
             }
         }
