@@ -32,7 +32,9 @@ public class HookEntry extends XposedModule {
             loadRemoteConfig();
             ClassLoader cl = param.getClassLoader();
             NoTrackHooks.install(cl);
-            NotificationHooks.install(cl, param.getApplicationInfo().sourceDir);
+            if (android.os.Build.VERSION.SDK_INT < 28 || android.app.Application.getProcessName().endsWith(":device")) {
+                NotificationHooks.install(cl, param.getApplicationInfo().sourceDir);
+            }
         } else if (TARGET_MAPS.equals(pkg)) {
             loadRemoteConfig();
             MapsWearHook.install(param.getClassLoader(), param.getApplicationInfo().sourceDir);

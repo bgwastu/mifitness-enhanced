@@ -153,10 +153,13 @@ final class NavigationBridge {
             XposedCtx.hookMethod(Application.class, "onCreate", new Class<?>[0], chain -> {
                 Object res = chain.proceed();
                 Application app = (Application) chain.getThisObject();
-                MAIN.post(() -> {
-                    if (appContext == null) appContext = app;
-                    ensureReceiver(app);
-                });
+                String proc = Build.VERSION.SDK_INT >= 28 ? Application.getProcessName() : "";
+                if (proc.endsWith(":device")) {
+                    MAIN.post(() -> {
+                        if (appContext == null) appContext = app;
+                        ensureReceiver(app);
+                    });
+                }
                 return res;
             });
 
@@ -212,6 +215,8 @@ final class NavigationBridge {
 
     private static void ensureReceiver(Context ctx) {
         if (receiverRegistered || ctx == null) return;
+        String proc = Build.VERSION.SDK_INT >= 28 ? Application.getProcessName() : "";
+        if (!proc.endsWith(":device")) return;
         receiverRegistered = true;
         IntentFilter filter = new IntentFilter();
         filter.addAction(MapsWearHook.ACTION_ROUTE);
@@ -541,6 +546,11 @@ final class NavigationBridge {
             return;
         }
         String type = obj.optString("t");
+        if (!"imgack".equals(type)) {
+            XposedCtx.log(TAG, "Band msg: " + type + (obj.has("why") ? " why=" + obj.optString("why") : "")
+                    + (obj.has("m") ? " m=" + obj.optString("m") : "")
+                    + (obj.has("msg") ? " msg=" + obj.optString("msg") : ""));
+        }
         if ("hello".equals(type) || "hi".equals(type)) {
             sendJson("{\"t\":\"welcome\"}");
             resetSendCache();
