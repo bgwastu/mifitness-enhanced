@@ -18,6 +18,7 @@ final class AnchorMath {
     static final int NEW_Y_MARGIN = 20;
     static final int X_LIMIT = 60;
     static final double TURN_LIMIT = 35.0;
+    static final double DEFAULT_MPP = 1.6;
 
     private static final double RAD = Math.PI / 180.0;
 
@@ -73,6 +74,17 @@ final class AnchorMath {
         double fwd = dE * Math.sin(b) + dN * Math.cos(b);
         double right = dE * Math.cos(b) - dN * Math.sin(b);
         return new Point(a.rx + right / a.mpp, a.ry - fwd / a.mpp);
+    }
+
+    static Point unproject(Anchor a, double px, double py) {
+        double right = (px - a.rx) * a.mpp;
+        double fwd = (a.ry - py) * a.mpp;
+        double b = a.brg * RAD;
+        double dE = fwd * Math.sin(b) + right * Math.cos(b);
+        double dN = fwd * Math.cos(b) - right * Math.sin(b);
+        double lat = a.clat + dN / M_PER_DEG;
+        double lng = a.clng + dE / (M_PER_DEG * Math.cos(a.clat * RAD));
+        return new Point(lat, lng);
     }
 
     static double panTopY(double y) {

@@ -7,7 +7,7 @@ final class NavConfig {
 
     static final String PREFS_GROUP = "nav_prefs";
     static final String BAND_APP_PKG = "net.wastu.mifitness.nav";
-    static final int BAND_APP_VERSION_CODE = 1;
+    static final int BAND_APP_VERSION_CODE = 2;
     static final String ACCENT_COLOR = "#ffd43b";
     static final int CLOSE_METERS = 50;
 

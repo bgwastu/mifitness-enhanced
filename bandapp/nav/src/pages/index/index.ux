@@ -67,8 +67,8 @@
 </template>
 
 <style>
-.vis { display: flex; }
-.hid { display: none; }
+.vis { opacity: 1; }
+.hid { opacity: 0; }
 .page {
   width: 212px;
   height: 520px;
@@ -95,23 +95,23 @@
   left: 0px;
   top: 8px;
   width: 212px;
-  height: 24px;
-  font-size: 18px;
+  height: 26px;
+  font-size: 20px;
   font-weight: bold;
-  color: #d6d6d6;
+  color: #e6e6e6;
   text-align: center;
 }
 .plate {
-  width: 176px;
-  height: 176px;
-  border-radius: 88px;
+  width: 156px;
+  height: 156px;
+  border-radius: 78px;
   justify-content: center;
   align-items: center;
 }
 .ring {
-  width: 176px;
-  height: 176px;
-  border-radius: 88px;
+  width: 156px;
+  height: 156px;
+  border-radius: 78px;
   border-width: 3px;
   border-color: #2a2a2a;
   justify-content: center;
@@ -122,10 +122,12 @@
   height: 64px;
 }
 .turnIcon {
-  width: 112px;
-  height: 112px;
+  position: absolute;
+  width: 108px;
+  height: 108px;
 }
 .grid {
+  position: absolute;
   flex-direction: column;
   width: 128px;
   height: 128px;
@@ -152,38 +154,39 @@
   align-items: flex-end;
 }
 .distValue {
-  font-size: 54px;
+  font-size: 62px;
   font-weight: bold;
 }
 .distUnit {
-  font-size: 24px;
+  font-size: 28px;
   font-weight: bold;
   margin-left: 4px;
   margin-bottom: 8px;
 }
 .distValueClose {
-  font-size: 62px;
+  font-size: 68px;
   font-weight: bold;
 }
 .distUnitClose {
-  font-size: 26px;
+  font-size: 30px;
   font-weight: bold;
   margin-left: 4px;
   margin-bottom: 9px;
 }
 .instr {
-  width: 184px;
+  width: 192px;
   margin-top: 8px;
-  font-size: 21px;
-  color: #e6e6e6;
+  font-size: 25px;
+  font-weight: bold;
+  color: #ffffff;
   text-align: center;
   lines: 2;
   text-overflow: ellipsis;
 }
 .instrLarge {
-  width: 184px;
+  width: 192px;
   margin-top: 8px;
-  font-size: 26px;
+  font-size: 27px;
   font-weight: bold;
   color: #ffffff;
   text-align: center;
@@ -191,9 +194,9 @@
   text-overflow: ellipsis;
 }
 .instrNoDist {
-  width: 184px;
-  margin-top: 22px;
-  font-size: 24px;
+  width: 192px;
+  margin-top: 20px;
+  font-size: 26px;
   font-weight: bold;
   color: #ffffff;
   text-align: center;
@@ -201,18 +204,18 @@
   text-overflow: ellipsis;
 }
 .statusTitle {
-  width: 184px;
-  margin-top: 24px;
-  font-size: 22px;
+  width: 192px;
+  margin-top: 22px;
+  font-size: 25px;
   font-weight: bold;
   color: #ffffff;
   text-align: center;
 }
 .statusDetail {
-  width: 184px;
+  width: 192px;
   margin-top: 8px;
-  font-size: 16px;
-  color: #8c8c8c;
+  font-size: 19px;
+  color: #b8c0cc;
   text-align: center;
 }
 .lastInstr {
@@ -249,7 +252,7 @@
   position: absolute;
   left: 0px;
   width: 212px;
-  font-size: 18px;
+  font-size: 22px;
   font-weight: bold;
   text-align: center;
 }
@@ -257,7 +260,7 @@
   position: absolute;
   left: 0px;
   width: 212px;
-  font-size: 18px;
+  font-size: 22px;
   font-weight: bold;
   text-align: center;
 }
@@ -317,7 +320,7 @@ const TRACK = '#2a2a2a'
 const DIMMED = '#5c5c5c'
 const CELL = 4
 const SIZE = 32
-const CLOSE_AFTER_END_MS = 8000
+const CLOSE_AFTER_END_MS = 2000
 const CLOCK_EVERY_MS = 5000
 
 const DOTS = [[18, 410], [20, 429], [26, 446], [36, 462], [50, 476], [66, 486], [83, 492], [102, 494],

@@ -68,6 +68,7 @@ final class NavigationBridge {
     private static final long ACTIVE_WINDOW_MS = 30_000L;
     private static final long WEAR_FRESH_MS = 15_000L;
     private static final long POS_MIN_GAP_MS = 850L;
+    private static final long IMG_TIMEOUT_MS = 10_000L;
 
     private static final Pattern LEADING_DISTANCE = Pattern.compile(
             "^\\s*\\d+(?:[.,]\\d+)?\\s*(?:m|km|ft|mi|yd)\\b\\s*[\\u00b7,\\-\\u2013]?",
@@ -92,14 +93,23 @@ final class NavigationBridge {
     private static Object cachedModel;
     private static String cachedDid;
     private static byte[] navFingerprint;
+    private static int installedVersionCode = -1;
     private static boolean queryingApps;
     private static boolean pendingLaunch;
+    private static boolean pendingStatusReply;
+    private static boolean pendingPostInstallVerify;
+    private static boolean installingRpk;
+    private static String installStep = "";
+    private static int installCur;
+    private static int installMax;
+    private static String installError = "";
     private static long lastBandActivityAt;
     private static long lastWearOsAt;
     private static long lastPosAt;
     private static Boolean cachedVib259Supported;
 
     private static String activeSessionId;
+    private static String activeNotifKey;
     private static Step currentStep;
     private static IconData currentIcon;
     private static String iconSentKey;
@@ -117,6 +127,7 @@ final class NavigationBridge {
     private static double lastLat, lastLng, lastBrg, lastSpd;
     private static boolean hasLastLoc;
     private static long activeImgId = -1L;
+    private static long activeImgStartedAt;
     private static int activeImgInFlight;
     private static final ArrayDeque<String> pendingChunks = new ArrayDeque<>();
 
@@ -218,11 +229,13 @@ final class NavigationBridge {
         String proc = Build.VERSION.SDK_INT >= 28 ? Application.getProcessName() : "";
         if (!proc.endsWith(":device")) return;
         receiverRegistered = true;
+        MAP_RENDERER.setCacheDir(ctx.getCacheDir());
         IntentFilter filter = new IntentFilter();
         filter.addAction(MapsWearHook.ACTION_ROUTE);
         filter.addAction(MapsWearHook.ACTION_GUIDANCE);
         filter.addAction(MapsWearHook.ACTION_STOPPED);
         filter.addAction(SettingsActivity.ACTION_INSTALL_RPK);
+        filter.addAction(SettingsActivity.ACTION_QUERY_STATUS);
 
         BroadcastReceiver rx = new BroadcastReceiver() {
             @Override
@@ -231,15 +244,18 @@ final class NavigationBridge {
                 String action = intent.getAction();
                 String from = Build.VERSION.SDK_INT >= 34 ? getSentFromPackage() : null;
 
+                if (SettingsActivity.ACTION_QUERY_STATUS.equals(action)) {
+                    if (Build.VERSION.SDK_INT >= 34 && !SELF_PKG.equals(from)) return;
+                    MAIN.post(NavigationBridge::handleStatusQuery);
+                    return;
+                }
+
                 if (SettingsActivity.ACTION_INSTALL_RPK.equals(action)) {
                     if (Build.VERSION.SDK_INT >= 34 && !SELF_PKG.equals(from)) return;
                     byte[] rpk = intent.getByteArrayExtra("rpk");
                     String pkg = intent.getStringExtra("pkg");
                     int vc = intent.getIntExtra("vc", 1);
-                    MAIN.post(() -> {
-                        resolveModel();
-                        RpkInstaller.installAsync(xms, cachedDid, pkg, vc, rpk, coreCallback);
-                    });
+                    MAIN.post(() -> handleInstallRequest(pkg, vc, rpk));
                     return;
                 }
 
@@ -369,7 +385,9 @@ final class NavigationBridge {
             appContext = ctx;
             ensureReceiver(ctx);
         });
-        // Skip notification fallback while the richer Wear OS feed is active and fresh.
+        // Track active notification key even while Wear OS feed is active so closing Maps closes Band 10.
+        String key = sbn.getKey();
+        MAIN.post(() -> activeNotifKey = key);
         if (System.currentTimeMillis() - lastWearOsAt < WEAR_FRESH_MS) {
             return;
         }
@@ -377,7 +395,6 @@ final class NavigationBridge {
         if (n == null || n.extras == null) return;
         Step parsed = parseStep(n.extras);
         IconData ic = renderIcon(ctx, n);
-        String key = sbn.getKey();
         MAIN.post(() -> {
             if (!HookEntry.CONFIG.enabled || System.currentTimeMillis() - lastWearOsAt < WEAR_FRESH_MS) {
                 return;
@@ -407,9 +424,13 @@ final class NavigationBridge {
 
     static void onNavigationRemoved(StatusBarNotification sbn) {
         if (!xmsReady || sbn == null || !MAPS_PKG.equals(sbn.getPackageName())) return;
+        String key = sbn.getKey();
+        Notification n = sbn.getNotification();
+        boolean isNavCat = n != null && Notification.CATEGORY_NAVIGATION.equals(n.category);
         MAIN.post(() -> {
             if (activeSessionId == null) return;
-            if (System.currentTimeMillis() - lastWearOsAt < WEAR_FRESH_MS) return;
+            boolean matchesKey = activeNotifKey != null && activeNotifKey.equals(key);
+            if (!matchesKey && !isNavCat) return;
             XposedCtx.log(TAG, "Navigation ended (notification removed)");
             endSession();
         });
@@ -433,6 +454,9 @@ final class NavigationBridge {
     private static void endSession() {
         clearLaunchedSession();
         activeSessionId = null;
+        activeNotifKey = null;
+        lastWearOsAt = 0L;
+        lastBandActivityAt = 0L;
         currentStep = null;
         currentIcon = null;
         iconSentKey = null;
@@ -446,6 +470,7 @@ final class NavigationBridge {
         bandInMapMode = false;
         pendingChunks.clear();
         activeImgId = -1L;
+        activeImgStartedAt = 0L;
         activeImgInFlight = 0;
         dirty = false;
         if (sendScheduled) {
@@ -579,25 +604,38 @@ final class NavigationBridge {
             pumpMapChunks();
         } else if ("imgok".equals(type) || "imgerr".equals(type)) {
             activeImgId = -1L;
+            activeImgStartedAt = 0L;
             activeImgInFlight = 0;
             pendingChunks.clear();
         }
     }
 
     private static void maybePushMap(boolean forceReq, String reqWhy) {
-        if (activeImgId != -1L || currentRoute == null || !hasLastLoc || !bandInMapMode) return;
+        if (currentRoute == null || !hasLastLoc || !bandInMapMode) return;
         long now = System.currentTimeMillis();
+        if (activeImgId != -1L) {
+            if (now - activeImgStartedAt > IMG_TIMEOUT_MS) {
+                XposedCtx.log(TAG, "Map image id=" + activeImgId + " timed out after " + IMG_TIMEOUT_MS + "ms, resetting");
+                activeImgId = -1L;
+                activeImgStartedAt = 0L;
+                activeImgInFlight = 0;
+                pendingChunks.clear();
+            } else {
+                return;
+            }
+        }
         String why = MAP_PROTO.shouldSendImage(
                 lastLat, lastLng, lastBrg, lastSpd, routeDirty, forceReq, reqWhy, now);
         if (why.isEmpty()) return;
 
         routeDirty = false;
         AnchorMath.Anchor anchor = new AnchorMath.Anchor(
-                lastLat, lastLng, AnchorMath.RX0, AnchorMath.RY0, lastBrg, 1.125);
+                lastLat, lastLng, AnchorMath.RX0, AnchorMath.RY0, lastBrg, AnchorMath.DEFAULT_MPP);
         double[] routeCopy = currentRoute;
         long imgId = (now / 100L) % 100_000_000L;
         MAP_PROTO.recordImageSent(anchor, now);
         activeImgId = imgId;
+        activeImgStartedAt = now;
 
         MAP_EXEC.execute(() -> {
             byte[] jpg = MAP_RENDERER.render(anchor, routeCopy);
@@ -670,10 +708,124 @@ final class NavigationBridge {
         }
     }
 
+    private static void handleStatusQuery() {
+        Object model = resolveModel();
+        if (model == null) {
+            broadcastStatus(false, false, -1, installingRpk, installStep, installCur, installMax, installError, false);
+            return;
+        }
+        pendingStatusReply = true;
+        if (installingRpk) {
+            broadcastStatus(true, installedVersionCode >= 0 || navFingerprint != null, installedVersionCode,
+                    true, installStep, installCur, installMax, "", false);
+            return;
+        }
+        if (queryingApps) return;
+        queryInstalledApps(model);
+    }
+
+    private static void handleInstallRequest(String pkg, int vc, byte[] rpk) {
+        if (installingRpk) {
+            broadcastStatus(resolveModel() != null, installedVersionCode >= 0, installedVersionCode,
+                    true, installStep, installCur, installMax, "", false);
+            return;
+        }
+        Object model = resolveModel();
+        installingRpk = true;
+        installError = "";
+        installStep = "Preparing Band 10...";
+        installCur = 0;
+        installMax = 1;
+        broadcastStatus(model != null, installedVersionCode >= 0, installedVersionCode,
+                true, installStep, installCur, installMax, "", false);
+
+        RpkInstaller.installAsync(xms, cachedDid, pkg, vc, rpk, coreCallback, new RpkInstaller.Listener() {
+            @Override
+            public void onProgress(String step, int cur, int max) {
+                MAIN.post(() -> {
+                    installStep = step;
+                    installCur = cur;
+                    installMax = max;
+                    broadcastStatus(cachedModel != null, installedVersionCode >= 0, installedVersionCode,
+                            true, step, cur, max, "", false);
+                });
+            }
+
+            @Override
+            public void onDone(boolean ok, String msg) {
+                MAIN.post(() -> {
+                    if (!ok) {
+                        installingRpk = false;
+                        installError = msg != null ? msg : "Install failed";
+                        broadcastStatus(cachedModel != null, installedVersionCode >= 0, installedVersionCode,
+                                false, "", 0, 0, installError, false);
+                        return;
+                    }
+                    navFingerprint = null;
+                    installedVersionCode = -1;
+                    pendingPostInstallVerify = true;
+                    installStep = "Confirming version on Band 10...";
+                    broadcastStatus(cachedModel != null, false, -1,
+                            true, installStep, installMax, installMax, "", false);
+                    MAIN.postDelayed(() -> {
+                        Object m = resolveModel();
+                        if (m == null) {
+                            installingRpk = false;
+                            pendingPostInstallVerify = false;
+                            installError = "Band 10 disconnected during verification";
+                            broadcastStatus(false, false, -1, false, "", 0, 0, installError, false);
+                            return;
+                        }
+                        queryInstalledApps(m);
+                    }, 1_500L);
+                });
+            }
+        });
+    }
+
+    private static void broadcastStatus(boolean connected, boolean installed, int installedVc,
+                                        boolean installing, String step, int cur, int max,
+                                        String error, boolean done) {
+        Context ctx = appContext;
+        if (ctx == null) return;
+        try {
+            Intent i = new Intent(SettingsActivity.ACTION_STATUS_UPDATE).setPackage(SELF_PKG);
+            i.putExtra("connected", connected);
+            i.putExtra("installed", installed);
+            i.putExtra("installedVc", installedVc);
+            i.putExtra("installing", installing);
+            i.putExtra("step", step != null ? step : "");
+            i.putExtra("cur", cur);
+            i.putExtra("max", max);
+            i.putExtra("error", error != null ? error : "");
+            i.putExtra("done", done);
+            if (Build.VERSION.SDK_INT >= 34) {
+                android.os.Bundle opts = android.app.BroadcastOptions.makeBasic()
+                        .setShareIdentityEnabled(true).toBundle();
+                ctx.sendBroadcast(i, null, opts);
+            } else {
+                ctx.sendBroadcast(i);
+            }
+        } catch (Throwable t) {
+            XposedCtx.logErr(TAG, "broadcastStatus failed", t);
+        }
+    }
+
     private static void onAppListResult(Object listObj, Object codeObj) {
         queryingApps = false;
+        boolean verify = pendingPostInstallVerify;
+        boolean reply = pendingStatusReply || verify;
+        pendingPostInstallVerify = false;
+        pendingStatusReply = false;
         if (!(listObj instanceof List)) {
             XposedCtx.log(TAG, "getInstalledWatchApp returned no list (code=" + codeObj + ")");
+            if (verify) installingRpk = false;
+            if (reply) {
+                boolean connected = resolveModel() != null && !"-6".equals(String.valueOf(codeObj));
+                String err = verify ? "Could not verify install (code=" + codeObj + ")" : "";
+                broadcastStatus(connected, installedVersionCode >= 0, installedVersionCode,
+                        installingRpk, installStep, installCur, installMax, err, false);
+            }
             return;
         }
         for (Object item : (List<?>) listObj) {
@@ -682,9 +834,17 @@ final class NavigationBridge {
                 Object pkg = item.getClass().getMethod("getPackageName").invoke(item);
                 if (NavConfig.BAND_APP_PKG.equals(pkg)) {
                     Object fp = item.getClass().getMethod("getFingerprint").invoke(item);
+                    int vc = readVersionCode(item);
                     if (fp instanceof byte[] && ((byte[]) fp).length > 0) {
                         navFingerprint = ((byte[]) fp).clone();
-                        XposedCtx.log(TAG, "Found " + NavConfig.BAND_APP_PKG + " on band (fp=" + navFingerprint.length + "b)");
+                        installedVersionCode = vc;
+                        XposedCtx.log(TAG, "Found " + NavConfig.BAND_APP_PKG + " on band (vc=" + vc + ", fp=" + navFingerprint.length + "b)");
+                        if (verify) installingRpk = false;
+                        if (reply) {
+                            boolean ok = verify && vc == NavConfig.BAND_APP_VERSION_CODE;
+                            String err = (verify && !ok) ? "Band still reports v" + vc + " (expected v" + NavConfig.BAND_APP_VERSION_CODE + ")" : "";
+                            broadcastStatus(true, true, vc, installingRpk, "", 0, 0, err, ok);
+                        }
                         Object model = resolveModel();
                         if (model != null) {
                             announceOnline(model, navFingerprint);
@@ -706,7 +866,23 @@ final class NavigationBridge {
                 XposedCtx.logErr(TAG, "Error reading WatchAppItemEntity", t);
             }
         }
+        navFingerprint = null;
+        installedVersionCode = -1;
         XposedCtx.log(TAG, NavConfig.BAND_APP_PKG + " not installed on band yet (code=" + codeObj + ")");
+        if (verify) installingRpk = false;
+        if (reply) {
+            String err = verify ? "Upload sent, but Band 10 does not list the app yet" : "";
+            broadcastStatus(true, false, -1, installingRpk, "", 0, 0, err, false);
+        }
+    }
+
+    private static int readVersionCode(Object item) {
+        try {
+            Object v = item.getClass().getMethod("getVersionCode").invoke(item);
+            if (v instanceof Number) return ((Number) v).intValue();
+        } catch (Throwable ignored) {
+        }
+        return 1;
     }
 
     private static void announceOnline(Object model, byte[] fp) {

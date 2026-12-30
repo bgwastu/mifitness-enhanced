@@ -11,6 +11,11 @@ import java.util.zip.CRC32;
  */
 final class RpkInstaller {
 
+    interface Listener {
+        void onProgress(String step, int cur, int max);
+        void onDone(boolean ok, String msg);
+    }
+
     private static final String TAG = "MiFitnessEnhanced/Install";
     private static final int TYPE_QUICK_APP = 20;
     private static final int SUB_PREPARE = 1;
@@ -92,15 +97,27 @@ final class RpkInstaller {
     }
 
     static void installAsync(XmsLookup xms, String did, String pkg, int versionCode,
-                             byte[] rpk, Object coreCallback) {
-        if (xms == null || !xms.hasCoreClient() || did == null || rpk == null || rpk.length == 0) {
-            XposedCtx.log(TAG, "Cannot install RPK: core client or device missing");
+                             byte[] rpk, Object coreCallback, Listener listener) {
+        if (xms == null || !xms.hasCoreClient() || did == null || did.isEmpty()) {
+            String msg = "Band 10 is not connected in Mi Fitness";
+            XposedCtx.log(TAG, "Cannot install RPK: " + msg);
+            if (listener != null) listener.onDone(false, msg);
+            return;
+        }
+        if (rpk == null || rpk.length == 0) {
+            String msg = "Bundled nav app package is missing";
+            XposedCtx.log(TAG, "Cannot install RPK: " + msg);
+            if (listener != null) listener.onDone(false, msg);
             return;
         }
         new Thread(() -> {
             int massId = -1;
             Method closeMass = null;
             try {
+                byte[][] parts = buildMassParts(rpk, DEFAULT_CHUNK);
+                int total = parts.length;
+                if (listener != null) listener.onProgress("Preparing Band 10...", 0, total);
+
                 Object client = xms.coreClientInstance;
                 Method call = xms.coreCallMethod;
                 Method openMass = client.getClass().getMethod("openMassChannel", String.class);
@@ -110,27 +127,43 @@ final class RpkInstaller {
                 byte[] prep = preparePacket(pkg, versionCode, rpk.length);
                 int r1 = (int) call.invoke(client, CORE_CALL_TYPE, did, prep, Boolean.FALSE, coreCallback, 8_000);
                 XposedCtx.log(TAG, "20/1 prepare sent rc=" + r1 + " (" + rpk.length + "b)");
+                if (r1 < 0) {
+                    if (listener != null) listener.onDone(false, "Band rejected prepare request (rc=" + r1 + ")");
+                    return;
+                }
                 Thread.sleep(600L);
 
+                if (listener != null) listener.onProgress("Opening transfer channel...", 0, total);
                 byte[] upReq = uploadRequestPacket(rpk);
                 int r2 = (int) call.invoke(client, CORE_CALL_TYPE, did, upReq, Boolean.FALSE, coreCallback, 8_000);
                 XposedCtx.log(TAG, "22/0 upload request sent rc=" + r2);
+                if (r2 < 0) {
+                    if (listener != null) listener.onDone(false, "Band rejected upload request (rc=" + r2 + ")");
+                    return;
+                }
                 Thread.sleep(600L);
 
                 massId = (int) openMass.invoke(client, did);
                 XposedCtx.log(TAG, "openMassChannel massId=" + massId);
                 if (massId < 0) {
+                    if (listener != null) listener.onDone(false, "Failed to open transfer channel (id=" + massId + ")");
                     return;
                 }
-                byte[][] parts = buildMassParts(rpk, DEFAULT_CHUNK);
-                for (int i = 0; i < parts.length; i++) {
+                for (int i = 0; i < total; i++) {
+                    if (listener != null) listener.onProgress("Uploading app (" + (i + 1) + "/" + total + ")...", i + 1, total);
                     sendMass.invoke(client, massId, parts[i], coreCallback, 15_000);
                     Thread.sleep(120L);
                 }
-                XposedCtx.log(TAG, "Sent " + parts.length + " mass parts for " + pkg);
-                Thread.sleep(1_000L);
+                XposedCtx.log(TAG, "Sent " + total + " mass parts for " + pkg);
+                if (listener != null) listener.onProgress("Verifying install on Band 10...", total, total);
+                Thread.sleep(1_200L);
+                if (listener != null) listener.onDone(true, "Upload complete");
             } catch (Throwable t) {
                 XposedCtx.logErr(TAG, "RPK install failed", t);
+                if (listener != null) {
+                    String err = t.getMessage() != null ? t.getMessage() : t.getClass().getSimpleName();
+                    listener.onDone(false, "Install failed: " + err);
+                }
             } finally {
                 if (massId >= 0 && closeMass != null) {
                     try {
