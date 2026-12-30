@@ -2,6 +2,12 @@
 
 Xposed module for Mi Fitness (`com.xiaomi.wearable`). Adds Google Maps navigation, alarm/timer sync, and telemetry blocking with no companion app.
 
+<p>
+  <img src="docs/band-nav.png" height="320" alt="Watch navigation preview" />
+  &nbsp;&nbsp;
+  <img src="docs/app.png" height="320" alt="App status preview" />
+</p>
+
 ## Features
 
 - Live Google Maps navigation with vector map, turn arrow, countdown, ETA, traffic colors, and single buzz alerts.
