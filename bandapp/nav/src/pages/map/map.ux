@@ -1,0 +1,316 @@
+<template>
+  <!-- Sparse-map page (Phase 3): 212x720 dual A/B <image> swap with paired vis/hid classes,
+       pre-rotated 28x28 arrow PNGs at y=270, 200 ms dead-reckoning capped at 1.5 s. -->
+  <div class="page" style="height: {{ 520 + dy }}px;" onclick="toggleBack">
+    <div class="viewport">
+      <image class="{{ slotA ? 'mapImg vis' : 'mapImg hid' }}" style="top: {{ topA }}px;" src="{{ srcA }}" oncomplete="onLoadA"></image>
+      <image class="{{ slotB ? 'mapImg vis' : 'mapImg hid' }}" style="top: {{ topB }}px;" src="{{ srcB }}" oncomplete="onLoadB"></image>
+      <image class="meArrow" style="left: {{ meX }}px; top: {{ meY }}px;" src="{{ meSrc }}"></image>
+      <text class="clockPill">{{ clock }}</text>
+      <text class="{{ posLost ? 'lostPill vis' : 'lostPill hid' }}">position lost</text>
+      <text class="{{ waitingMap ? 'waitLabel vis' : 'waitLabel hid' }}">Waiting for map...</text>
+    </div>
+
+    <div class="card" style="top: 400px;">
+      <text class="distLine">{{ distText }}</text>
+      <text class="streetLine">{{ instr }}</text>
+      <text class="etaLine">{{ arrival }}</text>
+    </div>
+  </div>
+</template>
+
+<style>
+.vis { display: flex; }
+.hid { display: none; }
+.page {
+  width: 212px;
+  height: 520px;
+  background-color: #000000;
+}
+.viewport {
+  position: absolute;
+  left: 0px;
+  top: 0px;
+  width: 212px;
+  height: 400px;
+  overflow: hidden;
+  background-color: #0c1016;
+}
+.mapImg {
+  position: absolute;
+  left: 0px;
+  width: 212px;
+  height: 720px;
+}
+.meArrow {
+  position: absolute;
+  width: 28px;
+  height: 28px;
+}
+.clockPill {
+  position: absolute;
+  left: 72px;
+  top: 10px;
+  width: 68px;
+  height: 24px;
+  border-radius: 12px;
+  background-color: rgba(0, 0, 0, 0.65);
+  color: #ffffff;
+  font-size: 14px;
+  text-align: center;
+}
+.lostPill {
+  position: absolute;
+  left: 50px;
+  top: 372px;
+  width: 112px;
+  height: 22px;
+  border-radius: 11px;
+  background-color: rgba(0, 0, 0, 0.72);
+  color: #ffd43b;
+  font-size: 12px;
+  text-align: center;
+}
+.waitLabel {
+  position: absolute;
+  left: 0px;
+  top: 180px;
+  width: 212px;
+  color: #9aa0a6;
+  font-size: 16px;
+  text-align: center;
+}
+.card {
+  position: absolute;
+  left: 0px;
+  width: 212px;
+  height: 120px;
+  background-color: #000000;
+  flex-direction: column;
+  align-items: center;
+  padding-top: 6px;
+}
+.distLine {
+  width: 184px;
+  font-size: 28px;
+  font-weight: bold;
+  color: #ffd43b;
+  text-align: center;
+}
+.streetLine {
+  width: 184px;
+  font-size: 16px;
+  color: #e6e6e6;
+  text-align: center;
+  lines: 1;
+  text-overflow: ellipsis;
+}
+.etaLine {
+  width: 184px;
+  font-size: 14px;
+  color: #8c8c8c;
+  text-align: center;
+  lines: 1;
+  text-overflow: ellipsis;
+}
+</style>
+
+<script>
+import router from '@system.router'
+import { createLink } from '../../common/link.js'
+import { createImgReceiver } from '../../common/imgrecv.js'
+import { advance, arrowAngle, arrowBox, arrowFile, needNew, panTopY, project } from '../../common/anchor.js'
+import { DESIGN_H, readPageHeight } from '../../common/screen.js'
+
+let interconnect = null
+let brightness = null
+let fileApi = null
+let device = null
+try { interconnect = require('@system.interconnect') } catch (e) {}
+try { brightness = require('@system.brightness') } catch (e) {}
+try { fileApi = require('@system.file') } catch (e) {}
+try { device = require('@system.device') } catch (e) {}
+
+let link = null
+let recv = null
+let activeSlot = ''
+let loadingSlot = ''
+let pendingAnchor = null
+let pendingUri = ''
+let activeAnchor = null
+let shownAt = 0
+let lastPos = null
+let lastPosAt = 0
+let lastReqAt = 0
+let drTimer = null
+let clockTimer = null
+let swapFallback = null
+let offsetMin = null
+let h24 = true
+
+function clockText() {
+  const now = new Date()
+  let h, m
+  if (offsetMin === null) {
+    h = now.getHours()
+    m = now.getMinutes()
+  } else {
+    const local = new Date(now.getTime() + offsetMin * 60000)
+    h = local.getUTCHours()
+    m = local.getUTCMinutes()
+  }
+  if (!h24) h = h % 12 === 0 ? 12 : h % 12
+  return (h24 && h < 10 ? '0' + h : String(h)) + ':' + (m < 10 ? '0' + m : String(m))
+}
+
+export default {
+  private: {
+    dy: 0,
+    slotA: false,
+    slotB: false,
+    srcA: '',
+    srcB: '',
+    topA: -320,
+    topB: -320,
+    meX: 92,
+    meY: 256,
+    meSrc: '/common/arrows/me_000.png',
+    clock: clockText(),
+    posLost: false,
+    waitingMap: true,
+    distText: '',
+    instr: '',
+    arrival: ''
+  },
+
+  onInit() {
+    readPageHeight(device, (h) => { this.dy = h - DESIGN_H })
+    try { if (brightness) brightness.setKeepScreenOn({ keepScreenOn: true }) } catch (e) {}
+    link = createLink(interconnect, {
+      onOpen: () => { link.send({ t: 'view', m: 'map' }) },
+      onMessage: (m) => this.onMsg(m)
+    })
+    recv = createImgReceiver(fileApi, (obj) => { if (link) link.send(obj) }, (uri, anchor) => {
+      this.stageImage(uri, anchor)
+    })
+    recv.cleanupAll()
+    if (link) link.send({ t: 'view', m: 'map' })
+    clockTimer = setInterval(() => {
+      this.clock = clockText()
+      if (activeAnchor && lastPosAt > 0 && Date.now() - lastPosAt > 10000) this.posLost = true
+      if (!activeAnchor && Date.now() - lastReqAt > 3000) {
+        lastReqAt = Date.now()
+        if (link) link.send({ t: 'mapreq', why: 'none' })
+      }
+    }, 1000)
+    this.scheduleDR()
+  },
+
+  onDestroy() {
+    if (drTimer) clearTimeout(drTimer)
+    if (clockTimer) clearInterval(clockTimer)
+    if (swapFallback) clearTimeout(swapFallback)
+    if (recv) recv.cleanupAll()
+    if (link) link.stop()
+    try { if (brightness) brightness.setKeepScreenOn({ keepScreenOn: false }) } catch (e) {}
+  },
+
+  toggleBack() {
+    if (link) link.send({ t: 'view', m: 'text' })
+    router.replace({ uri: 'pages/index' })
+  },
+
+  stageImage(uri, anchor) {
+    pendingAnchor = anchor
+    pendingUri = uri
+    if (swapFallback) clearTimeout(swapFallback)
+    if (activeSlot === 'A') {
+      loadingSlot = 'B'
+      this.srcB = uri
+      swapFallback = setTimeout(() => this.commitSwap('B'), 3500)
+    } else {
+      loadingSlot = 'A'
+      this.srcA = uri
+      swapFallback = setTimeout(() => this.commitSwap('A'), 3500)
+    }
+  },
+
+  onLoadA() { if (loadingSlot === 'A') this.commitSwap('A') },
+  onLoadB() { if (loadingSlot === 'B') this.commitSwap('B') },
+
+  commitSwap(slot) {
+    if (loadingSlot !== slot) return
+    if (swapFallback) { clearTimeout(swapFallback); swapFallback = null }
+    const oldUri = activeSlot === 'A' ? this.srcA : (activeSlot === 'B' ? this.srcB : '')
+    loadingSlot = ''
+    activeSlot = slot
+    activeAnchor = pendingAnchor
+    shownAt = Date.now()
+    this.waitingMap = false
+    if (lastPos && activeAnchor) {
+      const p = project(activeAnchor, lastPos.lat, lastPos.lng)
+      const top = panTopY(p.y)
+      if (slot === 'A') this.topA = Math.round(top)
+      else this.topB = Math.round(top)
+    }
+    this.slotA = slot === 'A'
+    this.slotB = slot === 'B'
+    if (oldUri && oldUri !== pendingUri && recv) recv.markOld(oldUri)
+  },
+
+  onMsg(m) {
+    if (recv && recv.handle(m)) return
+    if (m.t === 'pos') {
+      lastPos = m
+      lastPosAt = Date.now()
+      this.posLost = false
+      this.updatePose(m.lat, m.lng, m.brg)
+    } else if (m.t === 'nav') {
+      this.distText = m.d || ''
+      this.instr = m.i || ''
+      this.arrival = (m.e || []).join(' / ')
+    } else if (m.t === 'clock') {
+      if (typeof m.o === 'number') offsetMin = m.o
+      h24 = m.h24 !== false
+      this.clock = clockText()
+    } else if (m.t === 'cfg' && m.view === 'text') {
+      this.toggleBack()
+    } else if (m.t === 'end') {
+      if (recv) recv.cleanupAll()
+      router.replace({ uri: 'pages/index' })
+    }
+  },
+
+  updatePose(lat, lng, brg) {
+    if (!activeAnchor) return
+    const p = project(activeAnchor, lat, lng)
+    const top = Math.round(panTopY(p.y))
+    if (activeSlot === 'A') this.topA = top
+    else if (activeSlot === 'B') this.topB = top
+    const ang = arrowAngle(activeAnchor.brg, brg)
+    const box = arrowBox(p.x, p.y, top, 28)
+    this.meX = box.left
+    this.meY = box.top
+    this.meSrc = arrowFile(ang)
+    const why = needNew(p.x, p.y, ang)
+    const now = Date.now()
+    if (why && now - shownAt > 3000 && now - lastReqAt > 3000) {
+      lastReqAt = now
+      if (link) link.send({ t: 'mapreq', why })
+    }
+  },
+
+  scheduleDR() {
+    drTimer = setTimeout(() => {
+      if (lastPos && activeAnchor) {
+        const dt = (Date.now() - lastPosAt) / 1000
+        if (dt > 0 && dt <= 1.5 && lastPos.spd > 0.5) {
+          const est = advance(lastPos.lat, lastPos.lng, lastPos.brg, lastPos.spd, dt)
+          this.updatePose(est.lat, est.lng, lastPos.brg)
+        }
+      }
+      this.scheduleDR()
+    }, 200)
+  }
+}
+</script>

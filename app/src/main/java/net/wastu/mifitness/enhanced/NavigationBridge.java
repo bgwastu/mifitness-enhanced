@@ -1,9 +1,14 @@
 package net.wastu.mifitness.enhanced;
 
 import android.app.Notification;
+import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.SharedPreferences;
+import android.os.Build;
+import android.os.Message;
+import android.os.Messenger;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.drawable.Drawable;
@@ -41,6 +46,12 @@ final class NavigationBridge {
     private static final String MAPS_PKG = "com.google.android.apps.maps";
     private static final String STATE_PREFS = "mifitness_enhanced_nav_state";
     private static final String KEY_LAUNCHED_SESSION = "launched_session_id";
+    private static final String ACTION_BIND_MAP_RELAY = "net.wastu.mifitness.enhanced.BIND_MAP_RELAY";
+    private static final String MAP_COMPANION_PKG = "net.wastu.mifitness.map";
+    private static final int RELAY_MSG_HELLO = 1;
+    private static final int RELAY_MSG_BAND_JSON = 2;
+    private static final int RELAY_MSG_RELAY_JSON = 3;
+    private static final int RELAY_MSG_RESET_REQUEST = 4;
 
     private static final String EXTRA_CHIP = "android.shortCriticalText";
     private static final String EXTRA_PKG = "param_basic_info_package_name";
@@ -95,6 +106,9 @@ final class NavigationBridge {
     private static String lastVibKey;
     private static String lastCloseVibKey;
     private static String pendingVibCue = "";
+    private static boolean relayRegistered;
+    private static Messenger companionOut;
+    private static Messenger relayIn;
 
     private static final Runnable SEND_RUNNABLE = NavigationBridge::runScheduledSend;
 
@@ -208,6 +222,7 @@ final class NavigationBridge {
         String key = sbn.getKey();
         MAIN.post(() -> {
             appContext = ctx;
+            ensureRelayReceiver(ctx);
             if (!HookEntry.CONFIG.enabled) {
                 return;
             }
@@ -368,20 +383,25 @@ final class NavigationBridge {
         if (content == null || content.length == 0) {
             return;
         }
+        String raw = new String(content, StandardCharsets.UTF_8);
         String type;
         try {
-            type = new JSONObject(new String(content, StandardCharsets.UTF_8)).optString("t");
+            type = new JSONObject(raw).optString("t");
         } catch (Throwable t) {
             return;
         }
-        if ("hello".equals(type)) {
+        if ("hello".equals(type) || "hi".equals(type)) {
             sendJson("{\"t\":\"welcome\"}");
             resetSendCache();
             sendClock();
             sendNow();
+            forwardToCompanion(raw);
         } else if ("need".equals(type)) {
             resetSendCache();
             sendNow();
+        } else if ("view".equals(type) || "mapreq".equals(type) || "imgok".equals(type)
+                || "imgerr".equals(type) || "imgack".equals(type) || "stop".equals(type)) {
+            forwardToCompanion(raw);
         }
     }
 
@@ -658,6 +678,75 @@ final class NavigationBridge {
 
     private static SharedPreferences statePrefs() {
         return appContext != null ? appContext.getSharedPreferences(STATE_PREFS, Context.MODE_PRIVATE) : null;
+    }
+
+    private static void ensureRelayReceiver(Context ctx) {
+        if (relayRegistered || ctx == null) return;
+        relayRegistered = true;
+        relayIn = new Messenger(new Handler(Looper.getMainLooper(), NavigationBridge::handleCompanionMsg));
+        BroadcastReceiver rx = new BroadcastReceiver() {
+            @Override
+            public void onReceive(Context c, Intent intent) {
+                if (intent == null || !ACTION_BIND_MAP_RELAY.equals(intent.getAction())) return;
+                if (Build.VERSION.SDK_INT >= 34 && !MAP_COMPANION_PKG.equals(getSentFromPackage())) {
+                    return;
+                }
+                Messenger m = intent.getParcelableExtra("messenger", Messenger.class);
+                if (m == null) return;
+                companionOut = m;
+                try {
+                    Message hello = Message.obtain(null, RELAY_MSG_HELLO);
+                    hello.replyTo = relayIn;
+                    m.send(hello);
+                    XposedCtx.log(TAG, "Bound map companion relay");
+                } catch (Throwable t) {
+                    companionOut = null;
+                }
+            }
+        };
+        try {
+            IntentFilter filter = new IntentFilter(ACTION_BIND_MAP_RELAY);
+            if (Build.VERSION.SDK_INT >= 33) {
+                ctx.registerReceiver(rx, filter, Context.RECEIVER_EXPORTED);
+            } else {
+                ctx.registerReceiver(rx, filter);
+            }
+        } catch (Throwable t) {
+            relayRegistered = false;
+            XposedCtx.logErr(TAG, "Failed registering map relay receiver", t);
+        }
+    }
+
+    private static boolean handleCompanionMsg(Message msg) {
+        if (msg.what == RELAY_MSG_RELAY_JSON && msg.obj instanceof String) {
+            if (!NavConfig.PKG_CUSTOM_NAV.equals(targetPkg())) {
+                return true;
+            }
+            String json = (String) msg.obj;
+            try {
+                String t = new JSONObject(json).optString("t");
+                if ("pos".equals(t) || "img".equals(t) || "cfg".equals(t) || "end".equals(t)) {
+                    sendJson(json);
+                }
+            } catch (Throwable ignored) {
+            }
+            return true;
+        }
+        if (msg.what == RELAY_MSG_RESET_REQUEST) {
+            XposedCtx.log(TAG, "Companion requested 80-image link reset (deferred to user in Mi Fitness)");
+            return true;
+        }
+        return false;
+    }
+
+    private static void forwardToCompanion(String raw) {
+        Messenger out = companionOut;
+        if (out == null) return;
+        try {
+            out.send(Message.obtain(null, RELAY_MSG_BAND_JSON, raw));
+        } catch (Throwable ignored) {
+            companionOut = null;
+        }
     }
 
     private static String readLaunchedSession() {
