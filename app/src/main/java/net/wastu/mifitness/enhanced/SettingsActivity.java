@@ -5,6 +5,7 @@ import android.content.SharedPreferences;
 import android.graphics.Color;
 import android.os.Bundle;
 import android.view.ViewGroup;
+import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.RadioButton;
 import android.widget.RadioGroup;
@@ -14,6 +15,9 @@ import android.widget.Switch;
 import android.widget.TextView;
 
 import androidx.annotation.NonNull;
+
+import java.util.Collections;
+import java.util.List;
 
 import io.github.libxposed.service.XposedService;
 import io.github.libxposed.service.XposedServiceHelper;
@@ -25,6 +29,7 @@ import io.github.libxposed.service.XposedServiceHelper;
 public class SettingsActivity extends Activity {
 
     private SharedPreferences prefs;
+    private XposedService xposedService;
     private TextView statusText;
     private LinearLayout content;
 
@@ -65,6 +70,7 @@ public class SettingsActivity extends Activity {
             public void onServiceBind(@NonNull XposedService service) {
                 runOnUiThread(() -> {
                     try {
+                        xposedService = service;
                         prefs = service.getRemotePreferences(NavConfig.PREFS_GROUP);
                         statusText.setText("Connected: " + service.getFrameworkName() + " " + service.getFrameworkVersion());
                         renderCards();
@@ -97,6 +103,36 @@ public class SettingsActivity extends Activity {
         appGroup.addView(custom);
         appGroup.setOnCheckedChangeListener((g, id) -> putString(NavConfig.KEY_BAND_APP_PKG, id == custom.getId() ? NavConfig.PKG_CUSTOM_NAV : NavConfig.PKG_OMB_NAV));
         c1.addView(appGroup);
+
+        if (xposedService != null) {
+            List<String> scope = xposedService.getScope();
+            boolean mapsEnabled = scope != null && scope.contains("com.google.android.apps.maps");
+            TextView scopeTxt = new TextView(this);
+            scopeTxt.setText("Google Maps Wear OS hook scope: " + (mapsEnabled ? "enabled" : "not enabled"));
+            scopeTxt.setTextColor(Color.parseColor(mapsEnabled ? "#3ee08f" : "#ffd43b"));
+            scopeTxt.setPadding(0, dp(8), 0, dp(4));
+            c1.addView(scopeTxt);
+            if (!mapsEnabled) {
+                Button reqBtn = new Button(this);
+                reqBtn.setText("Enable Google Maps Scope");
+                reqBtn.setBackgroundColor(Color.parseColor("#ffd43b"));
+                reqBtn.setTextColor(Color.BLACK);
+                reqBtn.setOnClickListener(v -> xposedService.requestScope(
+                        Collections.singletonList("com.google.android.apps.maps"),
+                        new XposedService.OnScopeEventListener() {
+                            @Override
+                            public void onScopeRequestApproved(@NonNull List<String> approved) {
+                                runOnUiThread(() -> renderCards());
+                            }
+
+                            @Override
+                            public void onScopeRequestFailed(@NonNull String message) {
+                                runOnUiThread(() -> statusText.setText("Scope request: " + message));
+                            }
+                        }));
+                c1.addView(reqBtn);
+            }
+        }
         content.addView(c1);
 
         // Card 2: Text & Color

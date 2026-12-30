@@ -124,6 +124,13 @@ final class NavigationBridge {
             sendCallback = makeXmsCallback(cl, "sendPhoneMessage");
             coreCallback = makeCoreCallback(cl);
 
+            // Band 10 reports isSupportThirdPartyApp=false in Mi Fitness 3.60.0i, which makes
+            // XmsComponent$XmsDataHandler silently drop all 20/6 and 20/9 packets.
+            if (xms.isSupportThirdPartyApp != null) {
+                XposedCtx.hook(xms.isSupportThirdPartyApp, chain -> Boolean.TRUE);
+                XposedCtx.log(TAG, "Hooked DeviceModelExtKt.isSupportThirdPartyApp -> true");
+            }
+
             XposedCtx.hookMethod(xms.xmsServiceClass, "isServiceConnected",
                     new Class<?>[]{String.class}, chain -> {
                         String pkg = (String) chain.getArg(0);
@@ -359,24 +366,27 @@ final class NavigationBridge {
         if (cachedVib259Supported != null) {
             return cachedVib259Supported;
         }
-        if (xms.coreCapsV3Method == null) {
-            cachedVib259Supported = Boolean.TRUE;
-            return true;
-        }
         try {
-            Object res = xms.coreCapsV3Method.invoke(xms.coreClientInstance, did);
-            if (res instanceof Long) {
-                long caps = (Long) res;
-                boolean ok = (caps & CAP_V3_VIBRATION_PLAY) != 0L;
-                cachedVib259Supported = ok;
-                XposedCtx.log(TAG, "Band capsV3=0x" + Long.toHexString(caps) + " vib259=" + ok);
-                return ok;
+            int c1 = xms.coreCapsV1Method != null ? (Integer) xms.coreCapsV1Method.invoke(xms.coreClientInstance, did) : 0;
+            int c2 = xms.coreCapsV2Method != null ? (Integer) xms.coreCapsV2Method.invoke(xms.coreClientInstance, did) : 0;
+            long c3 = xms.coreCapsV3Method != null ? (Long) xms.coreCapsV3Method.invoke(xms.coreClientInstance, did) : 0L;
+            // DeviceConfirm field 2 bit 0x800 may surface in V1, V2, or V3 depending on Mi Fitness version.
+            boolean ok = ((c1 | c2) & (int) CAP_V3_VIBRATION_PLAY) != 0 || (c3 & CAP_V3_VIBRATION_PLAY) != 0L;
+            if (c1 == 0 && c2 == 0 && c3 == 0L) {
+                // Allow a direct attempt when cached capability masks are unpopulated; fall back if rc < 0.
+                ok = true;
             }
+            cachedVib259Supported = ok;
+            XposedCtx.log(TAG, "Band caps v1=0x" + Integer.toHexString(c1)
+                    + " v2=0x" + Integer.toHexString(c2)
+                    + " v3=0x" + Long.toHexString(c3)
+                    + " vib259=" + ok);
+            return ok;
         } catch (Throwable t) {
-            XposedCtx.logErr(TAG, "getDeviceCapabilitiesV3 failed", t);
+            XposedCtx.logErr(TAG, "getDeviceCapabilities failed", t);
         }
-        cachedVib259Supported = Boolean.FALSE;
-        return false;
+        cachedVib259Supported = Boolean.TRUE;
+        return true;
     }
 
     private static void onBandMessage(byte[] content) {

@@ -37,12 +37,15 @@ final class XmsLookup {
     Method sendPhoneMessage;
     Method launchApp;
     Method getInstalledWatchApp;
+    Method isSupportThirdPartyApp;
     Class<?> appInfoClass;
     Field infoPkgField;
     Field infoFpField;
     Class<?> callbackClass;
     Class<?> coreCallbackClass;
     Method coreCallMethod;
+    Method coreCapsV1Method;
+    Method coreCapsV2Method;
     Method coreCapsV3Method;
     Object coreClientInstance;
     Object kotlinUnit;
@@ -108,6 +111,8 @@ final class XmsLookup {
                 launchApp = m;
             } else if ("getInstalledWatchApp".equals(name) && count == 2) {
                 getInstalledWatchApp = m;
+            } else if ("isSupportThirdPartyApp".equals(name) && count == 1) {
+                isSupportThirdPartyApp = m;
             }
         }
     }
@@ -138,6 +143,14 @@ final class XmsLookup {
             if (coreClientInstance == null) return;
             coreCallMethod = coreClientInstance.getClass().getMethod(
                     "call", int.class, String.class, byte[].class, boolean.class, coreCallbackClass, int.class);
+            try {
+                coreCapsV1Method = coreClientInstance.getClass().getMethod("getDeviceCapabilities", String.class);
+            } catch (Throwable ignored) {
+            }
+            try {
+                coreCapsV2Method = coreClientInstance.getClass().getMethod("getDeviceCapabilitiesV2", String.class);
+            } catch (Throwable ignored) {
+            }
             try {
                 coreCapsV3Method = coreClientInstance.getClass().getMethod("getDeviceCapabilitiesV3", String.class);
             } catch (Throwable ignored) {
