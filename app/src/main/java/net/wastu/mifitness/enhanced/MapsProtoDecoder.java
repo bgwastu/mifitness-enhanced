@@ -6,7 +6,7 @@ import java.util.List;
 /**
  * Decodes Google Maps 26.50.01 Wear OS Data Layer payloads verified on-device:
  * - /navigation_route: field 1 sessionId, field 2.1 dest (2=name, 3=addr, 4=lat/lng),
- *   field 2.3 polyline (1=origin lat/lng, 2=repeated float dLat/dLng deltas)
+ *   field 2.3 polyline (1=origin lat/lng, 2=repeated cumulative float dLat/dLng deltas)
  * - /navigation_guidance: field 1 sessionId, field 2.1 loc (1=lat/lng, 2=bearing, 3=ts, 4=spd),
  *   2.6 distText, 2.8 etaText, 2.9 instruction, 2.12 52x52 RGBA PNG icon,
  *   2.17 turnMeters, 2.18 remSeconds, 2.19 remMeters
@@ -15,21 +15,22 @@ import java.util.List;
  */
 final class MapsProtoDecoder {
 
-    private static final int MAX_POLYLINE_POINTS = 600;
+    private static final double CORRIDOR_RADIUS_M = 6_000.0;
+    private static final int MAX_CORRIDOR_POINTS = 1_600;
 
     static final class RouteData {
         final long sessionId;
         final String destName;
         final double destLat;
         final double destLng;
-        final double[] flatLatLng; // [lat0, lng0, lat1, lng1, ...]
+        final double[] fullLatLng; // full lossless polyline [lat0, lng0, ...]
 
-        RouteData(long sessionId, String destName, double destLat, double destLng, double[] flatLatLng) {
+        RouteData(long sessionId, String destName, double destLat, double destLng, double[] fullLatLng) {
             this.sessionId = sessionId;
             this.destName = destName;
             this.destLat = destLat;
             this.destLng = destLng;
-            this.flatLatLng = flatLatLng;
+            this.fullLatLng = fullLatLng;
         }
     }
 
@@ -109,7 +110,62 @@ final class MapsProtoDecoder {
         if (pts.isEmpty() && destLat == 0.0 && destLng == 0.0) {
             return null;
         }
-        return new RouteData(sessionId, destName, destLat, destLng, downsample(pts));
+        double[] full = new double[pts.size() * 2];
+        for (int i = 0; i < pts.size(); i++) {
+            full[i * 2] = pts.get(i)[0];
+            full[i * 2 + 1] = pts.get(i)[1];
+        }
+        return new RouteData(sessionId, destName, destLat, destLng, full);
+    }
+
+    /**
+     * Extracts a full-resolution local corridor around (centerLat, centerLng) so every street turn
+     * and curve renders pixel-accurately even on 130+ km trips without hitting Intent binder caps.
+     */
+    static double[] sliceCorridor(double[] full, double centerLat, double centerLng, boolean hasCenter) {
+        int count = full != null ? full.length / 2 : 0;
+        if (count == 0) return new double[0];
+        if (count <= MAX_CORRIDOR_POINTS && !hasCenter) return full;
+
+        int startIdx = 0;
+        if (hasCenter) {
+            double best = Double.MAX_VALUE;
+            for (int i = 0; i < count; i++) {
+                double d = AnchorMath.distanceMeters(centerLat, centerLng, full[i * 2], full[i * 2 + 1]);
+                if (d < best) {
+                    best = d;
+                    startIdx = i;
+                }
+            }
+        }
+
+        // Keep a short tail behind current position (~200 m) + full detail for next 6 km.
+        int from = startIdx;
+        double back = 0.0;
+        while (from > 0 && back < 250.0) {
+            back += AnchorMath.distanceMeters(
+                    full[from * 2], full[from * 2 + 1], full[(from - 1) * 2], full[(from - 1) * 2 + 1]);
+            from--;
+        }
+
+        int to = startIdx;
+        double fwd = 0.0;
+        while (to < count - 1 && fwd < CORRIDOR_RADIUS_M && (to - from + 1) < MAX_CORRIDOR_POINTS - 1) {
+            fwd += AnchorMath.distanceMeters(
+                    full[to * 2], full[to * 2 + 1], full[(to + 1) * 2], full[(to + 1) * 2 + 1]);
+            to++;
+        }
+
+        int len = to - from + 1;
+        boolean appendDest = to < count - 1;
+        double[] out = new double[(len + (appendDest ? 1 : 0)) * 2];
+        System.arraycopy(full, from * 2, out, 0, len * 2);
+        if (appendDest) {
+            // Keep final destination vertex outside viewport so pin never falsely triggers early.
+            out[len * 2] = full[(count - 1) * 2];
+            out[len * 2 + 1] = full[(count - 1) * 2 + 1];
+        }
+        return out;
     }
 
     private static void decodePolyline(byte[] polyBytes, List<double[]> out) {
@@ -228,24 +284,5 @@ final class MapsProtoDecoder {
             }
         }
         return (hasLat && hasLng) ? new double[]{lat, lng} : null;
-    }
-
-    private static double[] downsample(List<double[]> pts) {
-        int n = pts.size();
-        if (n <= MAX_POLYLINE_POINTS) {
-            double[] out = new double[n * 2];
-            for (int i = 0; i < n; i++) {
-                out[i * 2] = pts.get(i)[0];
-                out[i * 2 + 1] = pts.get(i)[1];
-            }
-            return out;
-        }
-        double[] out = new double[MAX_POLYLINE_POINTS * 2];
-        for (int i = 0; i < MAX_POLYLINE_POINTS; i++) {
-            int idx = (int) ((long) i * (n - 1) / (MAX_POLYLINE_POINTS - 1));
-            out[i * 2] = pts.get(idx)[0];
-            out[i * 2 + 1] = pts.get(idx)[1];
-        }
-        return out;
     }
 }

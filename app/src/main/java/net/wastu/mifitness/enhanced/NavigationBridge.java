@@ -69,6 +69,8 @@ final class NavigationBridge {
     private static final long WEAR_FRESH_MS = 15_000L;
     private static final long POS_MIN_GAP_MS = 850L;
     private static final long IMG_TIMEOUT_MS = 10_000L;
+    private static final long TRIP_STALE_MS = 45_000L;
+    private static final long TRIP_WATCHDOG_INTERVAL_MS = 5_000L;
 
     private static final Pattern LEADING_DISTANCE = Pattern.compile(
             "^\\s*\\d+(?:[.,]\\d+)?\\s*(?:m|km|ft|mi|yd)\\b\\s*[\\u00b7,\\-\\u2013]?",
@@ -110,6 +112,7 @@ final class NavigationBridge {
 
     private static String activeSessionId;
     private static String activeNotifKey;
+    private static long lastTripSignalAt;
     private static Step currentStep;
     private static IconData currentIcon;
     private static String iconSentKey;
@@ -121,7 +124,6 @@ final class NavigationBridge {
     private static String lastCloseVibKey;
     private static String pendingVibCue = "";
 
-    private static boolean bandInMapMode;
     private static double[] currentRoute;
     private static boolean routeDirty;
     private static double lastLat, lastLng, lastBrg, lastSpd;
@@ -132,6 +134,7 @@ final class NavigationBridge {
     private static final ArrayDeque<String> pendingChunks = new ArrayDeque<>();
 
     private static final Runnable SEND_RUNNABLE = NavigationBridge::runScheduledSend;
+    private static final Runnable TRIP_WATCHDOG = NavigationBridge::checkTripStale;
 
     static void install(ClassLoader cl, String sourceDir) {
         classLoader = cl;
@@ -260,7 +263,7 @@ final class NavigationBridge {
                 }
 
                 if (Build.VERSION.SDK_INT >= 34 && !MAPS_PKG.equals(from)) return;
-                if (!xmsReady || !HookEntry.CONFIG.enabled) return;
+                if (!xmsReady) return;
 
                 if (MapsWearHook.ACTION_ROUTE.equals(action)) {
                     onWearRoute(intent);
@@ -288,12 +291,14 @@ final class NavigationBridge {
         long sid = i.getLongExtra("sid", 0L);
         double[] poly = i.getDoubleArrayExtra("poly");
         MAIN.post(() -> {
-            lastWearOsAt = System.currentTimeMillis();
+            long now = System.currentTimeMillis();
+            lastWearOsAt = now;
+            if (activeSessionId != null) lastTripSignalAt = now;
             if (poly != null && poly.length >= 4) {
                 currentRoute = poly;
                 routeDirty = true;
                 XposedCtx.log(TAG, "Wear route received: " + (poly.length / 2) + " pts (sid=" + sid + ")");
-                if (bandInMapMode && hasLastLoc) {
+                if (hasLastLoc) {
                     maybePushMap(false, "");
                 }
             }
@@ -316,7 +321,9 @@ final class NavigationBridge {
 
         IconData decodedIcon = decodePngIcon(iconPng);
         MAIN.post(() -> {
-            lastWearOsAt = System.currentTimeMillis();
+            long now = System.currentTimeMillis();
+            lastWearOsAt = now;
+            lastTripSignalAt = now;
             if (decodedIcon != null) currentIcon = decodedIcon;
             IconData useIcon = decodedIcon != null ? decodedIcon : currentIcon;
             IconClassifier.Maneuver m = IconClassifier.classify(
@@ -343,17 +350,18 @@ final class NavigationBridge {
             if (hasLoc) {
                 lastLat = lat;
                 lastLng = lng;
-                lastBrg = brg;
-                lastSpd = spd;
-                hasLastLoc = true;
-                if (bandInMapMode) {
-                    long now = System.currentTimeMillis();
-                    if (now - lastPosAt >= POS_MIN_GAP_MS) {
-                        lastPosAt = now;
-                        sendJson(SparseMapProtocol.formatPosJson(lat, lng, brg, spd));
-                    }
-                    maybePushMap(false, "");
+                if (Double.isFinite(brg) && !(brg == 0.0 && hasLastLoc && spd < 0.5)) {
+                    lastBrg = AnchorMath.normAngle(brg);
+                } else if (!hasLastLoc && currentRoute != null && currentRoute.length >= 4) {
+                    lastBrg = AnchorMath.bearingDeg(currentRoute[0], currentRoute[1], currentRoute[2], currentRoute[3]);
                 }
+                lastSpd = Double.isFinite(spd) ? Math.max(0.0, spd) : 0.0;
+                hasLastLoc = true;
+                if (now - lastPosAt >= POS_MIN_GAP_MS) {
+                    lastPosAt = now;
+                    sendJson(SparseMapProtocol.formatPosJson(lastLat, lastLng, lastBrg, lastSpd));
+                }
+                maybePushMap(false, "");
             }
         });
     }
@@ -367,7 +375,7 @@ final class NavigationBridge {
     }
 
     static boolean isNavigationNotification(StatusBarNotification sbn) {
-        if (!xmsReady || !HookEntry.CONFIG.enabled || sbn == null || !MAPS_PKG.equals(sbn.getPackageName())) {
+        if (!xmsReady || sbn == null || !MAPS_PKG.equals(sbn.getPackageName())) {
             return false;
         }
         Notification n = sbn.getNotification();
@@ -387,7 +395,10 @@ final class NavigationBridge {
         });
         // Track active notification key even while Wear OS feed is active so closing Maps closes Band 10.
         String key = sbn.getKey();
-        MAIN.post(() -> activeNotifKey = key);
+        MAIN.post(() -> {
+            activeNotifKey = key;
+            if (activeSessionId != null) lastTripSignalAt = System.currentTimeMillis();
+        });
         if (System.currentTimeMillis() - lastWearOsAt < WEAR_FRESH_MS) {
             return;
         }
@@ -396,9 +407,10 @@ final class NavigationBridge {
         Step parsed = parseStep(n.extras);
         IconData ic = renderIcon(ctx, n);
         MAIN.post(() -> {
-            if (!HookEntry.CONFIG.enabled || System.currentTimeMillis() - lastWearOsAt < WEAR_FRESH_MS) {
+            if (System.currentTimeMillis() - lastWearOsAt < WEAR_FRESH_MS) {
                 return;
             }
+            lastTripSignalAt = System.currentTimeMillis();
             if (ic != null) currentIcon = ic;
             IconData useIcon = ic != null ? ic : currentIcon;
             IconClassifier.Maneuver m = IconClassifier.classify(
@@ -446,15 +458,30 @@ final class NavigationBridge {
         activeImgId = -1L;
         activeImgInFlight = 0;
         MAP_PROTO.resetSession();
-        bandInMapMode = NavConfig.VIEW_MAP.equals(HookEntry.CONFIG.defaultView);
+        lastTripSignalAt = System.currentTimeMillis();
+        MAIN.removeCallbacks(TRIP_WATCHDOG);
+        MAIN.postDelayed(TRIP_WATCHDOG, TRIP_WATCHDOG_INTERVAL_MS);
         pendingLaunch = shouldAutoLaunch(sessionId);
-        XposedCtx.log(TAG, "Navigation started (autoLaunch=" + pendingLaunch + ", view=" + HookEntry.CONFIG.defaultView + ")");
+        XposedCtx.log(TAG, "Navigation started (autoLaunch=" + pendingLaunch + ")");
+    }
+
+    private static void checkTripStale() {
+        if (activeSessionId == null) return;
+        long silent = System.currentTimeMillis() - lastTripSignalAt;
+        if (silent > TRIP_STALE_MS) {
+            XposedCtx.log(TAG, "Navigation ended (no trip updates for " + (silent / 1000L) + "s)");
+            endSession();
+            return;
+        }
+        MAIN.postDelayed(TRIP_WATCHDOG, TRIP_WATCHDOG_INTERVAL_MS);
     }
 
     private static void endSession() {
+        MAIN.removeCallbacks(TRIP_WATCHDOG);
         clearLaunchedSession();
         activeSessionId = null;
         activeNotifKey = null;
+        lastTripSignalAt = 0L;
         lastWearOsAt = 0L;
         lastBandActivityAt = 0L;
         currentStep = null;
@@ -467,7 +494,6 @@ final class NavigationBridge {
         pendingLaunch = false;
         currentRoute = null;
         hasLastLoc = false;
-        bandInMapMode = false;
         pendingChunks.clear();
         activeImgId = -1L;
         activeImgStartedAt = 0L;
@@ -493,7 +519,7 @@ final class NavigationBridge {
     }
 
     private static void maybeTriggerVibration(Step s) {
-        if (!HookEntry.CONFIG.vibrate || s.maneuver == IconClassifier.Maneuver.UNKNOWN) {
+        if (s.maneuver == IconClassifier.Maneuver.UNKNOWN) {
             return;
         }
         String dkey = IconClassifier.dedupKey(s.maneuver, s.instruction);
@@ -577,26 +603,31 @@ final class NavigationBridge {
                     + (obj.has("msg") ? " msg=" + obj.optString("msg") : ""));
         }
         if ("hello".equals(type) || "hi".equals(type)) {
+            if (activeSessionId == null || currentStep == null) {
+                sendJson("{\"t\":\"idle\"}");
+                return;
+            }
             sendJson("{\"t\":\"welcome\"}");
             resetSendCache();
             sendClock();
-            sendDefaultViewCfg();
             sendNow();
-            if (bandInMapMode && hasLastLoc && currentRoute != null) {
+            if (hasLastLoc && currentRoute != null) {
                 MAP_PROTO.resetSession();
                 maybePushMap(true, "none");
             }
         } else if ("need".equals(type)) {
+            if (activeSessionId == null || currentStep == null) {
+                sendJson("{\"t\":\"idle\"}");
+                return;
+            }
             resetSendCache();
             sendNow();
-        } else if ("view".equals(type)) {
-            bandInMapMode = NavConfig.VIEW_MAP.equals(obj.optString("m"));
-            if (bandInMapMode && hasLastLoc && currentRoute != null) {
-                MAP_PROTO.resetSession();
-                maybePushMap(true, "none");
-            }
         } else if ("mapreq".equals(type)) {
-            if (bandInMapMode && hasLastLoc && currentRoute != null) {
+            if (activeSessionId == null) {
+                sendJson("{\"t\":\"idle\"}");
+                return;
+            }
+            if (hasLastLoc && currentRoute != null) {
                 maybePushMap(true, obj.optString("why", "stale"));
             }
         } else if ("imgack".equals(type)) {
@@ -611,7 +642,7 @@ final class NavigationBridge {
     }
 
     private static void maybePushMap(boolean forceReq, String reqWhy) {
-        if (currentRoute == null || !hasLastLoc || !bandInMapMode) return;
+        if (activeSessionId == null || currentRoute == null || !hasLastLoc) return;
         long now = System.currentTimeMillis();
         if (activeImgId != -1L) {
             if (now - activeImgStartedAt > IMG_TIMEOUT_MS) {
@@ -658,10 +689,6 @@ final class NavigationBridge {
                 sendJson(next);
             }
         }
-    }
-
-    private static void sendDefaultViewCfg() {
-        sendJson("{\"t\":\"cfg\",\"view\":\"" + HookEntry.CONFIG.defaultView + "\"}");
     }
 
     private static void resetSendCache() {
@@ -855,7 +882,6 @@ final class NavigationBridge {
                             if (activeSessionId != null && currentStep != null) {
                                 resetSendCache();
                                 sendClock();
-                                sendDefaultViewCfg();
                                 sendNow();
                             }
                         }
@@ -945,10 +971,7 @@ final class NavigationBridge {
                     .put("e", new JSONArray(s.eta))
                     .put("p", s.progress)
                     .put("k", s.iconKey != null ? s.iconKey : "")
-                    .put("m", s.maneuver.cueCode)
-                    .put("cfg", new JSONObject()
-                            .put("accent", NavConfig.ACCENT_COLOR)
-                            .put("closeM", NavConfig.CLOSE_METERS));
+                    .put("m", s.maneuver.cueCode);
             if (s.remainingMeters >= 0) msg.put("rm", s.remainingMeters);
             if (s.traffic != null) msg.put("tc", new JSONArray(s.traffic));
 

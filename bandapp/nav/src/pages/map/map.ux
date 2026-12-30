@@ -1,24 +1,42 @@
 <template>
-  <!-- Sparse-map page v1.1: opacity-based A/B swap (display:none blocks Vela image decode),
-       large high-contrast Band 10 text, immediate exit on end. -->
-  <div class="page" style="height: {{ 520 + dy }}px;" onclick="toggleBack">
+  <!-- Single-page G-Navigation replica v2.0 for Band 10 (212x520 OLED):
+       Top 70%: rotating OpenFreeMap dark street map + 48px Google Maps arrow puck + route markers
+       + clock pill + live speed badge.
+       Bottom 30%: G-Navigation pitch-black dock with big yellow turn arrow, big yellow distance,
+       bold white street name, and ETA.
+       Auto-exits whenever there is no active trip (on idle/end, or after silence timeout). -->
+  <div class="page" style="height: {{ 520 + dy }}px;">
     <div class="viewport">
       <image class="mapImg {{ slotA ? 'vis' : 'hid' }}" style="top: {{ topA }}px;" src="{{ srcA }}" oncomplete="onLoadA" onerror="onErrA"></image>
       <image class="mapImg {{ slotB ? 'vis' : 'hid' }}" style="top: {{ topB }}px;" src="{{ srcB }}" oncomplete="onLoadB" onerror="onErrB"></image>
-      <image class="meArrow {{ waitingMap ? 'hid' : 'vis' }}" style="left: {{ meX }}px; top: {{ meY }}px;" src="{{ meSrc }}"></image>
+      <image class="meArrow {{ !waitingMap && tripState === 'active' ? 'vis' : 'hid' }}" style="left: {{ meX }}px; top: {{ meY }}px;" src="{{ meSrc }}"></image>
+
       <text class="clockPill">{{ clock }}</text>
-      <text class="lostPill {{ posLost && !waitingMap ? 'vis' : 'hid' }}">GPS paused</text>
-      <text class="waitLabel {{ waitingMap ? 'vis' : 'hid' }}">Loading map...</text>
-      <text class="attr {{ waitingMap ? 'hid' : 'vis' }}">OSM</text>
+
+      <div class="speedPill {{ speedKmh > 1 && !waitingMap && tripState === 'active' ? 'vis' : 'hid' }}">
+        <text class="speedNum">{{ speedKmh }}</text>
+        <text class="speedUnit">km/h</text>
+      </div>
+
+      <text class="lostPill {{ posLost && !waitingMap && tripState === 'active' ? 'vis' : 'hid' }}">GPS paused</text>
+      <text class="waitLabel {{ waitingMap && tripState === 'active' ? 'vis' : 'hid' }}">Loading map...</text>
+      <text class="attr {{ !waitingMap && tripState === 'active' ? 'vis' : 'hid' }}">OSM</text>
     </div>
 
-    <div class="card" style="top: {{ 370 + dy }}px;">
+    <div class="dock" style="top: {{ 356 + dy }}px;">
       <div class="turnRow">
-        <image class="turnBadge {{ turnSrc ? 'vis' : 'hid' }}" src="{{ turnSrc }}"></image>
+        <image class="turnIcon" src="{{ turnSrc }}"></image>
         <text class="distLine">{{ distText }}</text>
       </div>
       <text class="streetLine">{{ instr }}</text>
       <text class="etaLine">{{ arrival }}</text>
+    </div>
+
+    <!-- Clean idle / trip-ended overlay that auto-exits Band 10 immediately -->
+    <div class="overlay {{ tripState !== 'active' ? 'vis' : 'hid' }}" style="height: {{ 520 + dy }}px;">
+      <image class="ovIcon" src="{{ ovIcon }}"></image>
+      <text class="ovTitle">{{ ovTitle }}</text>
+      <text class="ovSub">{{ ovSub }}</text>
     </div>
   </div>
 </template>
@@ -38,7 +56,7 @@
   width: 212px;
   height: 400px;
   overflow: hidden;
-  background-color: #0c1016;
+  background-color: #0b121c;
 }
 .mapImg {
   position: absolute;
@@ -53,34 +71,61 @@
 }
 .clockPill {
   position: absolute;
-  left: 64px;
+  left: 68px;
   top: 8px;
-  width: 84px;
-  height: 28px;
-  border-radius: 14px;
+  width: 76px;
+  height: 26px;
+  border-radius: 13px;
   background-color: rgba(0, 0, 0, 0.72);
   color: #ffffff;
-  font-size: 18px;
+  font-size: 17px;
   font-weight: bold;
   text-align: center;
 }
+.speedPill {
+  position: absolute;
+  left: 8px;
+  top: 302px;
+  width: 52px;
+  height: 46px;
+  border-radius: 23px;
+  background-color: rgba(11, 18, 28, 0.88);
+  border-width: 2px;
+  border-color: #ffffff;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+}
+.speedNum {
+  font-size: 19px;
+  font-weight: bold;
+  color: #ffffff;
+  text-align: center;
+  lines: 1;
+}
+.speedUnit {
+  font-size: 9px;
+  color: #cbd5e1;
+  text-align: center;
+  lines: 1;
+}
 .lostPill {
   position: absolute;
-  left: 41px;
-  top: 332px;
-  width: 130px;
-  height: 28px;
-  border-radius: 14px;
-  background-color: rgba(0, 0, 0, 0.78);
+  left: 44px;
+  top: 298px;
+  width: 124px;
+  height: 26px;
+  border-radius: 13px;
+  background-color: rgba(0, 0, 0, 0.8);
   color: #ffd43b;
-  font-size: 16px;
+  font-size: 15px;
   font-weight: bold;
   text-align: center;
 }
 .waitLabel {
   position: absolute;
   left: 0px;
-  top: 170px;
+  top: 168px;
   width: 212px;
   color: #d6d6d6;
   font-size: 20px;
@@ -89,70 +134,100 @@
 }
 .attr {
   position: absolute;
-  left: 6px;
-  top: 356px;
+  left: 170px;
+  top: 334px;
   width: 34px;
   height: 16px;
   border-radius: 4px;
-  background-color: rgba(0, 0, 0, 0.5);
+  background-color: rgba(0, 0, 0, 0.55);
   color: #94a3b8;
   font-size: 10px;
   text-align: center;
 }
-.card {
+.dock {
   position: absolute;
   left: 0px;
   width: 212px;
-  height: 150px;
-  background-color: #0d652d;
+  height: 164px;
+  background-color: #000000;
+  border-top-width: 1px;
+  border-top-color: #1f2937;
   border-top-left-radius: 18px;
   border-top-right-radius: 18px;
   flex-direction: column;
   align-items: center;
-  padding: 8px 10px 6px 10px;
+  padding: 10px 8px 8px 8px;
 }
 .turnRow {
-  width: 192px;
-  height: 46px;
+  width: 196px;
+  height: 50px;
   flex-direction: row;
   align-items: center;
   justify-content: center;
 }
-.turnBadge {
-  width: 40px;
-  height: 40px;
+.turnIcon {
+  width: 44px;
+  height: 44px;
   margin-right: 6px;
 }
 .distLine {
-  font-size: 36px;
+  font-size: 38px;
   font-weight: bold;
-  color: #ffffff;
+  color: #ffd43b;
   text-align: center;
   lines: 1;
 }
 .streetLine {
-  width: 192px;
-  margin-top: 2px;
+  width: 196px;
+  margin-top: 4px;
   font-size: 20px;
   font-weight: bold;
-  color: #f1f8e9;
+  color: #ffffff;
   text-align: center;
   lines: 2;
   text-overflow: ellipsis;
 }
 .etaLine {
-  width: 178px;
-  margin-top: 2px;
+  width: 184px;
+  margin-top: 4px;
   font-size: 16px;
-  color: #b7ebc6;
+  color: #9aa0a6;
   text-align: center;
   lines: 1;
   text-overflow: ellipsis;
 }
+.overlay {
+  position: absolute;
+  left: 0px;
+  top: 0px;
+  width: 212px;
+  height: 520px;
+  background-color: #000000;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+}
+.ovIcon {
+  width: 72px;
+  height: 72px;
+  margin-bottom: 14px;
+}
+.ovTitle {
+  font-size: 24px;
+  font-weight: bold;
+  color: #ffffff;
+  text-align: center;
+}
+.ovSub {
+  margin-top: 8px;
+  font-size: 17px;
+  color: #9aa0a6;
+  text-align: center;
+}
 </style>
 
 <script>
-import router from '@system.router'
 import { createLink } from '../../common/link.js'
 import { createImgReceiver } from '../../common/imgrecv.js'
 import { advance, arrowAngle, arrowBox, arrowFile, needNew, panTopY, project } from '../../common/anchor.js'
@@ -167,6 +242,10 @@ try { brightness = require('@system.brightness') } catch (e) {}
 try { fileApi = require('@system.file') } catch (e) {}
 try { device = require('@system.device') } catch (e) {}
 
+const CHECK_TIMEOUT_MS = 12000
+const ACTIVE_SILENCE_MS = 45000
+const EXIT_DELAY_MS = 1800
+
 let link = null
 let recv = null
 let activeSlot = ''
@@ -178,8 +257,11 @@ let shownAt = 0
 let lastPos = null
 let lastPosAt = 0
 let lastReqAt = 0
+let lastPhoneAt = 0
+let openedAt = 0
+let lastHelloAt = 0
 let drTimer = null
-let clockTimer = null
+let tickTimer = null
 let swapFallback = null
 let exitTimer = null
 let offsetMin = null
@@ -203,6 +285,10 @@ function clockText() {
 export default {
   private: {
     dy: 0,
+    tripState: 'checking', // 'checking' | 'active' | 'idle' | 'ended'
+    ovIcon: '/common/status_v1/pin.png',
+    ovTitle: 'Checking trip...',
+    ovSub: 'Waiting for Google Maps',
     slotA: false,
     slotB: false,
     srcA: '',
@@ -212,7 +298,8 @@ export default {
     meX: 82,
     meY: 246,
     meSrc: '/common/arrows/me_000.png',
-    turnSrc: '/common/turn_v1/s_w.png',
+    turnSrc: '/common/turn_y/s.png',
+    speedKmh: 0,
     clock: clockText(),
     posLost: false,
     waitingMap: true,
@@ -222,31 +309,26 @@ export default {
   },
 
   onInit() {
+    openedAt = Date.now()
+    lastPhoneAt = openedAt
+    lastHelloAt = openedAt
     readPageHeight(device, (h) => { this.dy = h - DESIGN_H })
     try { if (brightness) brightness.setKeepScreenOn({ keepScreenOn: true }) } catch (e) {}
     link = createLink(interconnect, {
-      onOpen: () => { link.send({ t: 'view', m: 'map' }) },
+      onOpen: () => { if (link) link.send({ t: 'hello' }) },
       onMessage: (m) => this.onMsg(m)
     })
     recv = createImgReceiver(fileApi, (obj) => { if (link) link.send(obj) }, (uri, anchor) => {
       this.stageImage(uri, anchor)
     })
     recv.cleanupAll()
-    if (link) link.send({ t: 'view', m: 'map' })
-    clockTimer = setInterval(() => {
-      this.clock = clockText()
-      if (activeAnchor && lastPosAt > 0 && Date.now() - lastPosAt > 10000) this.posLost = true
-      if (!activeAnchor && Date.now() - lastReqAt > 3000) {
-        lastReqAt = Date.now()
-        if (link) link.send({ t: 'mapreq', why: 'none' })
-      }
-    }, 1000)
+    tickTimer = setInterval(() => this.onTick(), 1000)
     this.scheduleDR()
   },
 
   onDestroy() {
     if (drTimer) clearTimeout(drTimer)
-    if (clockTimer) clearInterval(clockTimer)
+    if (tickTimer) clearInterval(tickTimer)
     if (swapFallback) clearTimeout(swapFallback)
     if (exitTimer) clearTimeout(exitTimer)
     if (recv) recv.cleanupAll()
@@ -254,12 +336,46 @@ export default {
     try { if (brightness) brightness.setKeepScreenOn({ keepScreenOn: false }) } catch (e) {}
   },
 
-  toggleBack() {
-    if (link) link.send({ t: 'view', m: 'text' })
-    router.replace({ uri: 'pages/index' })
+  onTick() {
+    const now = Date.now()
+    this.clock = clockText()
+    if (this.tripState === 'checking') {
+      if (now - lastHelloAt >= 2500) {
+        lastHelloAt = now
+        if (link) link.send({ t: 'hello' })
+      }
+      if (now - openedAt >= CHECK_TIMEOUT_MS) {
+        this.closeApp('idle')
+      }
+      return
+    }
+    if (this.tripState !== 'active') return
+    if (activeAnchor && lastPosAt > 0 && now - lastPosAt > 10000) this.posLost = true
+    if (!activeAnchor && now - lastReqAt > 3000) {
+      lastReqAt = now
+      if (link) link.send({ t: 'mapreq', why: 'none' })
+    }
+    if (now - lastPhoneAt > ACTIVE_SILENCE_MS) {
+      this.closeApp('ended')
+    }
+  },
+
+  closeApp(reason) {
+    if (this.tripState === 'idle' || this.tripState === 'ended') return
+    this.tripState = reason
+    this.ovIcon = reason === 'ended' ? '/common/status_v1/flag.png' : '/common/status_v1/pin.png'
+    this.ovTitle = reason === 'ended' ? 'Trip ended' : 'No active trip'
+    this.ovSub = 'Closing...'
+    if (recv) recv.cleanupAll()
+    try { if (brightness) brightness.setKeepScreenOn({ keepScreenOn: false }) } catch (e) {}
+    if (exitTimer) clearTimeout(exitTimer)
+    exitTimer = setTimeout(() => {
+      try { this.$app.exit() } catch (e) {}
+    }, EXIT_DELAY_MS)
   },
 
   stageImage(uri, anchor) {
+    if (!uri) return
     pendingAnchor = anchor
     pendingUri = uri
     if (swapFallback) clearTimeout(swapFallback)
@@ -277,10 +393,12 @@ export default {
   onLoadA() { if (loadingSlot === 'A') this.commitSwap('A') },
   onLoadB() { if (loadingSlot === 'B') this.commitSwap('B') },
   onErrA() {
+    if (!this.srcA) return
     if (link) link.send({ t: 'imgerr', step: 'show', code: -1, msg: 'slotA load err' })
     if (loadingSlot === 'A') { loadingSlot = ''; if (swapFallback) { clearTimeout(swapFallback); swapFallback = null } }
   },
   onErrB() {
+    if (!this.srcB) return
     if (link) link.send({ t: 'imgerr', step: 'show', code: -1, msg: 'slotB load err' })
     if (loadingSlot === 'B') { loadingSlot = ''; if (swapFallback) { clearTimeout(swapFallback); swapFallback = null } }
   },
@@ -306,39 +424,38 @@ export default {
   },
 
   onMsg(m) {
+    if (m && m.t !== 'idle' && m.t !== 'end') {
+      lastPhoneAt = Date.now()
+    }
     if (recv && recv.handle(m)) return
     if (m.t === 'pos') {
+      this.tripState = 'active'
+      if (exitTimer) { clearTimeout(exitTimer); exitTimer = null }
       lastPos = m
       lastPosAt = Date.now()
       this.posLost = false
+      this.speedKmh = typeof m.spd === 'number' && m.spd > 0.3 ? Math.round(m.spd * 3.6) : 0
       this.updatePose(m.lat, m.lng, m.brg)
     } else if (m.t === 'nav') {
+      this.tripState = 'active'
       if (exitTimer) { clearTimeout(exitTimer); exitTimer = null }
       this.distText = m.d || ''
       this.instr = m.i || ''
       this.arrival = (m.e || []).map((s) => String(s).replace(/\s*ETA$/, '')).join(' / ')
       const cue = String(m.m || '').toUpperCase()
-      if (cue === 'L') this.turnSrc = '/common/turn_v1/l_w.png'
-      else if (cue === 'R') this.turnSrc = '/common/turn_v1/r_w.png'
-      else if (cue === 'U') this.turnSrc = '/common/turn_v1/u_w.png'
-      else if (cue === 'A') this.turnSrc = '/common/turn_v1/a_w.png'
-      else this.turnSrc = '/common/turn_v1/s_w.png'
+      if (cue === 'L') this.turnSrc = '/common/turn_y/l.png'
+      else if (cue === 'R') this.turnSrc = '/common/turn_y/r.png'
+      else if (cue === 'U') this.turnSrc = '/common/turn_y/u.png'
+      else if (cue === 'A') this.turnSrc = '/common/turn_y/a.png'
+      else this.turnSrc = '/common/turn_y/s.png'
     } else if (m.t === 'clock') {
       if (typeof m.o === 'number') offsetMin = m.o
       h24 = m.h24 !== false
       this.clock = clockText()
-    } else if (m.t === 'cfg' && m.view === 'text') {
-      this.toggleBack()
+    } else if (m.t === 'idle') {
+      this.closeApp('idle')
     } else if (m.t === 'end') {
-      if (recv) recv.cleanupAll()
-      try { if (brightness) brightness.setKeepScreenOn({ keepScreenOn: false }) } catch (e) {}
-      this.distText = 'Ended'
-      this.instr = ''
-      this.arrival = ''
-      if (exitTimer) clearTimeout(exitTimer)
-      exitTimer = setTimeout(() => {
-        try { this.$app.exit() } catch (e) {}
-      }, 1000)
+      this.closeApp('ended')
     }
   },
 
@@ -363,7 +480,7 @@ export default {
 
   scheduleDR() {
     drTimer = setTimeout(() => {
-      if (lastPos && activeAnchor) {
+      if (this.tripState === 'active' && lastPos && activeAnchor) {
         const dt = (Date.now() - lastPosAt) / 1000
         if (dt > 0 && dt <= 1.5 && lastPos.spd > 0.5) {
           const est = advance(lastPos.lat, lastPos.lng, lastPos.brg, lastPos.spd, dt)

@@ -42,6 +42,7 @@ final class MapsWearHook {
     static final String ACTION_STOPPED = "net.wastu.mifitness.enhanced.MAPS_STOPPED";
 
     private static final long MIN_GUIDANCE_GAP_MS = 450L;
+    private static final double CORRIDOR_REFRESH_M = 2_500.0;
 
     private static volatile Application appContext;
     private static volatile Object virtualNode;
@@ -49,6 +50,11 @@ final class MapsWearHook {
     private static volatile boolean hooked;
     private static volatile long lastGuidanceAt;
     private static volatile String lastInstruction = "";
+    private static volatile int lastIconHash;
+    private static volatile MapsProtoDecoder.RouteData lastFullRoute;
+    private static volatile boolean hasCorridorCenter;
+    private static volatile double corridorCenterLat;
+    private static volatile double corridorCenterLng;
 
     static void install(ClassLoader cl, String sourceDir) {
         XposedCtx.hookMethod(Application.class, "onCreate", new Class<?>[0], chain -> {
@@ -169,14 +175,13 @@ final class MapsWearHook {
             if (p.length == 0 && m.getReturnType() == Set.class) {
                 XposedCtx.hook(m, chain -> {
                     Object res = chain.proceed();
-                    if (!HookEntry.CONFIG.enabled) return res;
                     Set<Object> out = new HashSet<>();
                     if (res instanceof Set) out.addAll((Set<?>) res);
                     if (virtualNode != null) out.add(virtualNode);
                     return out;
                 });
             } else if (p.length == 0 && m.getReturnType() == boolean.class) {
-                XposedCtx.hook(m, chain -> HookEntry.CONFIG.enabled ? Boolean.TRUE : chain.proceed());
+                XposedCtx.hook(m, chain -> Boolean.TRUE);
             } else if (p.length == 1 && p[0] == String.class && m.getReturnType() == boolean.class) {
                 XposedCtx.hook(m, chain -> VIRTUAL_NODE_ID.equals(chain.getArg(0)) ? Boolean.TRUE : chain.proceed());
             } else if (p.length == 3 && p[0] == String.class && p[1] == byte[].class && p[2] == Set.class) {
@@ -207,29 +212,36 @@ final class MapsWearHook {
 
     private static void dispatch(String path, byte[] data) {
         Application app = appContext;
-        if (app == null || !HookEntry.CONFIG.enabled || path == null) return;
+        if (app == null || path == null) return;
         try {
             if ("/navigation_route".equals(path)) {
                 MapsProtoDecoder.RouteData r = MapsProtoDecoder.decodeRoute(data);
                 if (r == null) return;
-                Intent i = new Intent(ACTION_ROUTE).setPackage(MI_FITNESS_PKG);
-                i.putExtra("sid", r.sessionId);
-                i.putExtra("destName", r.destName);
-                i.putExtra("destLat", r.destLat);
-                i.putExtra("destLng", r.destLng);
-                i.putExtra("poly", r.flatLatLng);
-                sendShared(app, i);
-                XposedCtx.log(TAG, "Sent route (" + (r.flatLatLng.length / 2) + " pts) to Mi Fitness");
+                lastFullRoute = r;
+                hasCorridorCenter = false;
+                sendRouteSlice(app, r, 0.0, 0.0, false);
+                XposedCtx.log(TAG, "Sent full-detail route corridor (total=" + (r.fullLatLng.length / 2) + " pts) to Mi Fitness");
             } else if ("/navigation_guidance".equals(path)) {
                 MapsProtoDecoder.GuidanceData g = MapsProtoDecoder.decodeGuidance(data);
                 if (g == null) return;
+                if (g.hasLocation && lastFullRoute != null) {
+                    if (!hasCorridorCenter
+                            || AnchorMath.distanceMeters(corridorCenterLat, corridorCenterLng, g.lat, g.lng) >= CORRIDOR_REFRESH_M) {
+                        corridorCenterLat = g.lat;
+                        corridorCenterLng = g.lng;
+                        hasCorridorCenter = true;
+                        sendRouteSlice(app, lastFullRoute, g.lat, g.lng, true);
+                    }
+                }
                 long now = System.currentTimeMillis();
-                boolean changed = !g.instruction.equals(lastInstruction);
+                int iconHash = g.iconPng != null ? java.util.Arrays.hashCode(g.iconPng) : 0;
+                boolean changed = !g.instruction.equals(lastInstruction) || (iconHash != 0 && iconHash != lastIconHash);
                 if (!changed && now - lastGuidanceAt < MIN_GUIDANCE_GAP_MS) {
                     return;
                 }
                 lastGuidanceAt = now;
                 lastInstruction = g.instruction;
+                if (iconHash != 0) lastIconHash = iconHash;
                 Intent i = new Intent(ACTION_GUIDANCE).setPackage(MI_FITNESS_PKG);
                 i.putExtra("sid", g.sessionId);
                 i.putExtra("hasLoc", g.hasLocation);
@@ -249,7 +261,10 @@ final class MapsWearHook {
                 sendShared(app, i);
             } else if ("/navigation_stopped".equals(path)) {
                 lastInstruction = "";
+                lastIconHash = 0;
                 lastGuidanceAt = 0L;
+                lastFullRoute = null;
+                hasCorridorCenter = false;
                 Intent i = new Intent(ACTION_STOPPED).setPackage(MI_FITNESS_PKG);
                 sendShared(app, i);
                 XposedCtx.log(TAG, "Sent stopped to Mi Fitness");
@@ -257,6 +272,18 @@ final class MapsWearHook {
         } catch (Throwable t) {
             XposedCtx.logErr(TAG, "dispatch failed for " + path, t);
         }
+    }
+
+    private static void sendRouteSlice(Application app, MapsProtoDecoder.RouteData r,
+                                       double lat, double lng, boolean hasCenter) {
+        double[] slice = MapsProtoDecoder.sliceCorridor(r.fullLatLng, lat, lng, hasCenter);
+        Intent i = new Intent(ACTION_ROUTE).setPackage(MI_FITNESS_PKG);
+        i.putExtra("sid", r.sessionId);
+        i.putExtra("destName", r.destName);
+        i.putExtra("destLat", r.destLat);
+        i.putExtra("destLng", r.destLng);
+        i.putExtra("poly", slice);
+        sendShared(app, i);
     }
 
     private static void sendShared(Application app, Intent intent) {

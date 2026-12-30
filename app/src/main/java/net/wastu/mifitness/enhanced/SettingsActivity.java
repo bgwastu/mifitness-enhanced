@@ -6,7 +6,7 @@ import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
-import android.content.SharedPreferences;
+import android.content.res.ColorStateList;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
@@ -21,7 +21,6 @@ import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.ScrollView;
-import android.widget.Switch;
 import android.widget.TextView;
 
 import androidx.annotation.NonNull;
@@ -35,9 +34,8 @@ import io.github.libxposed.service.XposedService;
 import io.github.libxposed.service.XposedServiceHelper;
 
 /**
- * Clean dark setup & preferences UI backed by libxposed Remote Preferences ("nav_prefs").
- * Queries Mi Fitness (:device) for live Band 10 connection and installed nav app version,
- * and shows real step-by-step upload progress during install/update.
+ * Zero-options Setup Checklist UI. Opens the G-Navigation Band 10 map automatically on trip start
+ * and closes automatically when Google Maps navigation ends.
  */
 public class SettingsActivity extends Activity {
 
@@ -47,7 +45,6 @@ public class SettingsActivity extends Activity {
 
     private static final String MI_FITNESS_PKG = "com.xiaomi.wearable";
     private static final String MAPS_PKG = "com.google.android.apps.maps";
-    private static final String TARGET_APP_VERSION = "v1.2.0";
 
     private static final int BG_DARK = Color.parseColor("#0b0e14");
     private static final int CARD_BG = Color.parseColor("#161b22");
@@ -66,7 +63,6 @@ public class SettingsActivity extends Activity {
     private static final int GRAY_BG = Color.parseColor("#21262d");
 
     private final Handler main = new Handler(Looper.getMainLooper());
-    private SharedPreferences prefs;
     private XposedService xposedService;
     private boolean receiverRegistered;
 
@@ -82,11 +78,10 @@ public class SettingsActivity extends Activity {
     private boolean justFinished;
 
     private LinearLayout checklistBody;
-    private LinearLayout prefsBody;
     private TextView overallBadge;
     private final Runnable queryTimeout = () -> {
         if (!statusLoaded && !installing) {
-            errorText = "Mi Fitness did not reply. Open Mi Fitness and make sure Band 10 is connected.";
+            errorText = "Mi Fitness did not reply. Open Mi Fitness and connect Band 10.";
             renderChecklist();
         }
     };
@@ -129,17 +124,14 @@ public class SettingsActivity extends Activity {
         LinearLayout header = new LinearLayout(this);
         header.setOrientation(LinearLayout.HORIZONTAL);
         header.setGravity(Gravity.CENTER_VERTICAL);
-        header.setPadding(0, 0, 0, dp(18));
+        header.setPadding(0, 0, 0, dp(20));
 
         LinearLayout titles = new LinearLayout(this);
         titles.setOrientation(LinearLayout.VERTICAL);
-        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        titles.setLayoutParams(tlp);
-
-        TextView title = text("Mi Fitness Enhanced", 23, TEXT_MAIN, true);
-        TextView subtitle = text("Google Maps on Xiaomi Smart Band 10", 13, TEXT_SUB, false);
+        titles.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        titles.addView(text("Mi Fitness Enhanced", 23, TEXT_MAIN, true));
+        TextView subtitle = text("Google Maps live map for Smart Band 10", 13, TEXT_SUB, false);
         subtitle.setPadding(0, dp(2), 0, 0);
-        titles.addView(title);
         titles.addView(subtitle);
         header.addView(titles);
 
@@ -147,7 +139,7 @@ public class SettingsActivity extends Activity {
         header.addView(overallBadge);
         root.addView(header);
 
-        // Card 1: Setup Checklist
+        // Single Setup Checklist Card
         LinearLayout setupCard = card();
         LinearLayout setupHead = new LinearLayout(this);
         setupHead.setOrientation(LinearLayout.HORIZONTAL);
@@ -172,35 +164,24 @@ public class SettingsActivity extends Activity {
         setupCard.addView(checklistBody);
         root.addView(setupCard);
 
-        // Card 2: Display & Alerts (3 options only)
-        LinearLayout prefsCard = card();
-        TextView prefsTitle = text("DISPLAY & ALERTS", 12, ACCENT, true);
-        prefsTitle.setLetterSpacing(0.08f);
-        prefsTitle.setPadding(0, 0, 0, dp(10));
-        prefsCard.addView(prefsTitle);
-
-        prefsBody = new LinearLayout(this);
-        prefsBody.setOrientation(LinearLayout.VERTICAL);
-        prefsCard.addView(prefsBody);
-        root.addView(prefsCard);
+        TextView note = text(
+                "Zero configuration: starts the Band 10 map automatically when Google Maps begins a trip, "
+                        + "buzzes on turns, and closes automatically when navigation stops.",
+                12, TEXT_SUB, false);
+        note.setGravity(Gravity.CENTER);
+        note.setPadding(dp(12), dp(6), dp(12), 0);
+        root.addView(note);
 
         setContentView(scroll);
         registerStatusReceiver();
         renderChecklist();
-        renderPrefs();
 
         XposedServiceHelper.registerListener(new XposedServiceHelper.OnServiceListener() {
             @Override
             public void onServiceBind(@NonNull XposedService service) {
                 runOnUiThread(() -> {
                     xposedService = service;
-                    try {
-                        prefs = service.getRemotePreferences(NavConfig.PREFS_GROUP);
-                    } catch (Throwable t) {
-                        errorText = "Remote preferences unavailable: " + t.getMessage();
-                    }
                     renderChecklist();
-                    renderPrefs();
                     queryBandStatus();
                 });
             }
@@ -270,7 +251,6 @@ public class SettingsActivity extends Activity {
         boolean bandUpToDate = appInstalled && installedVc == NavConfig.BAND_APP_VERSION_CODE;
         updateOverallBadge(vectorOk && mapsOk && bandUpToDate);
 
-        // Step 1: Vector
         String vDetail = vectorOk
                 ? xposedService.getFrameworkName() + " " + xposedService.getFrameworkVersion()
                 : "Enable this module in Vector Manager";
@@ -282,10 +262,9 @@ public class SettingsActivity extends Activity {
                 vectorOk ? GREEN_FG : RED_FG));
         checklistBody.addView(divider());
 
-        // Step 2: Google Maps Scope
         String mDetail = !vectorOk
                 ? "Waiting for Xposed service"
-                : (mapsOk ? "Reads route and live turns directly from Maps" : "Grant Google Maps scope to activate direct feed");
+                : (mapsOk ? "Reads route, GPS, and live turns directly from Maps" : "Grant Google Maps scope to activate direct feed");
         checklistBody.addView(statusRow(
                 "2. Google Maps Hook",
                 mDetail,
@@ -314,7 +293,6 @@ public class SettingsActivity extends Activity {
         }
         checklistBody.addView(divider());
 
-        // Step 3: Band 10 App
         String badgeText;
         int badgeBg;
         int badgeFg;
@@ -350,22 +328,22 @@ public class SettingsActivity extends Activity {
             badgeBg = GREEN_BG;
             badgeFg = GREEN_FG;
             detail = justFinished
-                    ? "Updated successfully to " + TARGET_APP_VERSION + "."
-                    : "Nav app " + TARGET_APP_VERSION + " is installed on your Band 10.";
-            btnLabel = "Reinstall " + TARGET_APP_VERSION;
+                    ? "Updated to " + NavConfig.BAND_APP_VERSION_NAME + "."
+                    : "Watch app " + NavConfig.BAND_APP_VERSION_NAME + " is ready on your Band 10.";
+            btnLabel = "Reinstall " + NavConfig.BAND_APP_VERSION_NAME;
             btnBg = GRAY_BG;
             btnFg = TEXT_MAIN;
         } else if (appInstalled) {
             badgeText = "Update v" + installedVc + " -> v" + NavConfig.BAND_APP_VERSION_CODE;
             badgeBg = AMBER_BG;
             badgeFg = ACCENT;
-            detail = "New version " + TARGET_APP_VERSION + " has street maps, larger text, and auto-close.";
-            btnLabel = "Update to " + TARGET_APP_VERSION;
+            detail = "G-Navigation layout, big Google Maps arrow, route markers, and auto-close.";
+            btnLabel = "Update to " + NavConfig.BAND_APP_VERSION_NAME;
         } else {
             badgeText = "Not installed";
             badgeBg = BLUE_BG;
             badgeFg = BLUE_FG;
-            detail = "One-tap upload of the companion watch app (" + TARGET_APP_VERSION + ").";
+            detail = "One-tap install of the watch app (" + NavConfig.BAND_APP_VERSION_NAME + ").";
             btnLabel = "Install on Band 10";
         }
 
@@ -374,9 +352,9 @@ public class SettingsActivity extends Activity {
         if (installing) {
             ProgressBar bar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
             bar.setIndeterminate(stepMax <= 0);
-            bar.setProgressTintList(android.content.res.ColorStateList.valueOf(ACCENT));
-            bar.setProgressBackgroundTintList(android.content.res.ColorStateList.valueOf(CARD_BORDER));
-            bar.setIndeterminateTintList(android.content.res.ColorStateList.valueOf(ACCENT));
+            bar.setProgressTintList(ColorStateList.valueOf(ACCENT));
+            bar.setProgressBackgroundTintList(ColorStateList.valueOf(CARD_BORDER));
+            bar.setIndeterminateTintList(ColorStateList.valueOf(ACCENT));
             if (stepMax > 0) {
                 bar.setMax(stepMax);
                 bar.setProgress(Math.min(stepCur, stepMax));
@@ -402,68 +380,17 @@ public class SettingsActivity extends Activity {
         checklistBody.addView(action);
     }
 
-    private void renderPrefs() {
-        prefsBody.removeAllViews();
-        NavConfig cfg = new NavConfig();
-        cfg.load(prefs);
-
-        prefsBody.addView(toggleRow(
-                "Enable Google Maps navigation",
-                "Auto-launch Band 10 when a trip starts",
-                cfg.enabled,
-                v -> putBool(NavConfig.KEY_ENABLED, v)));
-        prefsBody.addView(divider());
-
-        TextView viewLabel = text("Default view on Band 10", 15, TEXT_MAIN, true);
-        viewLabel.setPadding(0, dp(10), 0, dp(2));
-        TextView viewSub = text("Tap the band screen during a trip to switch", 12, TEXT_SUB, false);
-        viewSub.setPadding(0, 0, 0, dp(10));
-        prefsBody.addView(viewLabel);
-        prefsBody.addView(viewSub);
-
-        LinearLayout seg = new LinearLayout(this);
-        seg.setOrientation(LinearLayout.HORIZONTAL);
-        seg.setBackground(roundRect(BG_DARK, 12, CARD_BORDER, 1));
-        seg.setPadding(dp(4), dp(4), dp(4), dp(4));
-
-        boolean isMap = NavConfig.VIEW_MAP.equals(cfg.defaultView);
-        TextView mapTab = segOption("Map", isMap);
-        TextView arrowTab = segOption("Arrows", !isMap);
-        mapTab.setOnClickListener(v -> {
-            putString(NavConfig.KEY_DEFAULT_VIEW, NavConfig.VIEW_MAP);
-            renderPrefs();
-        });
-        arrowTab.setOnClickListener(v -> {
-            putString(NavConfig.KEY_DEFAULT_VIEW, NavConfig.VIEW_TEXT);
-            renderPrefs();
-        });
-        seg.addView(mapTab);
-        seg.addView(arrowTab);
-        prefsBody.addView(seg);
-
-        View sp = new View(this);
-        sp.setLayoutParams(new LinearLayout.LayoutParams(1, dp(8)));
-        prefsBody.addView(sp);
-        prefsBody.addView(divider());
-
-        prefsBody.addView(toggleRow(
-                "Vibration alerts",
-                "Different pulse patterns for left, right, and arrive",
-                cfg.vibrate,
-                v -> putBool(NavConfig.KEY_VIBRATE, v)));
-    }
-
     private void startInstall() {
         justFinished = false;
         errorText = "";
         installing = true;
-        stepText = "Reading bundled nav app...";
+        stepText = "Reading bundled watch app...";
         stepCur = 0;
         stepMax = 1;
         renderChecklist();
 
         try (InputStream in = getAssets().open("mfe-nav.rpk");
-             ByteArrayOutputStream out = new ByteArrayOutputStream(65_536)) {
+             ByteArrayOutputStream out = new ByteArrayOutputStream(160_000)) {
             byte[] buf = new byte[8192];
             int n;
             while ((n = in.read(buf)) != -1) out.write(buf, 0, n);
@@ -501,7 +428,7 @@ public class SettingsActivity extends Activity {
     private LinearLayout statusRow(String title, String detail, String badge, int bg, int fg) {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.VERTICAL);
-        row.setPadding(0, dp(8), 0, dp(8));
+        row.setPadding(0, dp(10), 0, dp(10));
 
         LinearLayout top = new LinearLayout(this);
         top.setOrientation(LinearLayout.HORIZONTAL);
@@ -518,42 +445,6 @@ public class SettingsActivity extends Activity {
         return row;
     }
 
-    private LinearLayout toggleRow(String title, String detail, boolean checked,
-                                   java.util.function.Consumer<Boolean> onChange) {
-        LinearLayout row = new LinearLayout(this);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(0, dp(10), 0, dp(10));
-
-        LinearLayout left = new LinearLayout(this);
-        left.setOrientation(LinearLayout.VERTICAL);
-        left.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        left.setPadding(0, 0, dp(12), 0);
-        left.addView(text(title, 15, TEXT_MAIN, true));
-        TextView sub = text(detail, 12, TEXT_SUB, false);
-        sub.setPadding(0, dp(2), 0, 0);
-        left.addView(sub);
-        row.addView(left);
-
-        Switch sw = new Switch(this);
-        sw.setChecked(checked);
-        int[][] states = {{android.R.attr.state_checked}, {}};
-        sw.setTrackTintList(new android.content.res.ColorStateList(states, new int[]{Color.parseColor("#0f9d58"), Color.parseColor("#30363d")}));
-        sw.setThumbTintList(new android.content.res.ColorStateList(states, new int[]{Color.WHITE, Color.parseColor("#c9d1d9")}));
-        sw.setOnCheckedChangeListener((b, v) -> onChange.accept(v));
-        row.addView(sw);
-        return row;
-    }
-
-    private TextView segOption(String label, boolean active) {
-        TextView tv = text(label, 14, active ? BG_DARK : TEXT_MAIN, true);
-        tv.setGravity(Gravity.CENTER);
-        tv.setPadding(0, dp(10), 0, dp(10));
-        tv.setBackground(active ? roundRect(ACCENT, 9, 0, 0) : null);
-        tv.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        return tv;
-    }
-
     private Button styledButton(String label, int bg, int fg) {
         Button b = new Button(this);
         b.setText(label);
@@ -563,8 +454,8 @@ public class SettingsActivity extends Activity {
         b.setTextColor(fg);
         b.setBackground(roundRect(bg, 12, bg == GRAY_BG ? CARD_BORDER : 0, bg == GRAY_BG ? 1 : 0));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(48));
-        lp.topMargin = dp(10);
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(50));
+        lp.topMargin = dp(12);
         b.setLayoutParams(lp);
         return b;
     }
@@ -620,14 +511,6 @@ public class SettingsActivity extends Activity {
         d.setCornerRadius(dp(radiusDp));
         if (strokeDp > 0 && stroke != 0) d.setStroke(dp(strokeDp), stroke);
         return d;
-    }
-
-    private void putBool(String k, boolean v) {
-        if (prefs != null) prefs.edit().putBoolean(k, v).apply();
-    }
-
-    private void putString(String k, String v) {
-        if (prefs != null) prefs.edit().putString(k, v).apply();
     }
 
     private static String safe(String s) {
