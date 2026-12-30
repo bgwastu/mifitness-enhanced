@@ -72,7 +72,7 @@ final class IconClassifier {
     private static final Pattern RIGHT_RE = Pattern.compile(
             "(?:\\bturn\\s+(?:to\\s+the\\s+)?right\\b|\\bbelok\\s+kanan\\b)", Pattern.CASE_INSENSITIVE);
     private static final Pattern STRAIGHT_RE = Pattern.compile(
-            "(?:\\b(?:continue|go|head|keep|stay)\\s+straight\\b|\\bstraight\\s+ahead\\b|\\blurus\\b)",
+            "(?:\\b(?:continue|go|head|keep|stay)\\s+(?:straight|on|along|toward|towards)\\b|\\bstraight\\s+ahead\\b|^head\\s+(?:north|south|east|west|northeast|northwest|southeast|southwest|utara|selatan|timur|barat)\\b|\\b(?:follow|lanjut|terus|lurus)\\b)",
             Pattern.CASE_INSENSITIVE);
     private static final Pattern ROAD_SUFFIX_RE = Pattern.compile(
             "\\s+(?:onto|into|toward|towards|ke|menuju)\\s+", Pattern.CASE_INSENSITIVE);

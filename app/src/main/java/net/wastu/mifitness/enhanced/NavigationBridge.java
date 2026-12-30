@@ -12,10 +12,6 @@ import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.Icon;
-import android.hardware.Sensor;
-import android.hardware.SensorEvent;
-import android.hardware.SensorEventListener;
-import android.hardware.SensorManager;
 import android.os.Binder;
 import android.os.Build;
 import android.os.Bundle;
@@ -24,8 +20,6 @@ import android.os.Looper;
 import android.service.notification.NotificationListenerService;
 import android.service.notification.StatusBarNotification;
 import android.text.format.DateFormat;
-import android.view.Surface;
-import android.view.WindowManager;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -75,15 +69,14 @@ final class NavigationBridge {
     private static final long ACTIVE_WINDOW_MS = 30_000L;
     private static final long WEAR_FRESH_MS = 15_000L;
     private static final long POS_MIN_GAP_MS = 450L;
-    private static final long IMG_TIMEOUT_MS = 10_000L;
-    private static final long TRIP_STALE_MS = 45_000L;
+    private static final long IMG_TIMEOUT_MS = 5_000L;
+    private static final long TRIP_STALE_MS = 60_000L;
     private static final long TRIP_WATCHDOG_INTERVAL_MS = 5_000L;
-    private static final double COMPASS_SPEED_CUTOFF_MPS = 2.2;
-    private static final double COMPASS_PUSH_DEG = 12.0;
+    private static final long NO_GPS_MS = 25_000L;
     private static final double OFF_ROUTE_METERS = 35.0;
     private static final long OFF_ROUTE_HOLD_MS = 4_000L;
-    private static final long NO_GPS_MS = 10_000L;
-    private static final double WRONG_WAY_DEG = 120.0;
+    private static final double MIN_COURSE_MOVE_M = 4.0;
+    private static final double MOVE_BEARING_SPEED_MPS = 1.0;
 
     private static final Pattern TURN_VERB_PREFIX = Pattern.compile(
             "^(?:turn|slight(?:ly)?|sharp(?:ly)?|keep|stay|bear|continue|go|belok(?:\\s+(?:tajam|sedikit))?|tetap|ambil|serong|lurus)\\b.*?(?:\\b(?:onto|into|on|ke|menuju|di)\\s+)(.+)$",
@@ -156,14 +149,21 @@ final class NavigationBridge {
     private static double lastMpp = AnchorMath.DEFAULT_MPP;
     private static int bandScreenH = AnchorMath.DEFAULT_PAGE_H;
     private static int polyTurnMeters = -1;
+    private static double polyTurnAngleDeg;
     private static String secondTurnCue = "";
     private static double lastLat, lastLng, lastBrg, lastSpd, lastGpsBrg;
+    private static double courseAnchorLat, courseAnchorLng;
+    private static boolean hasCourseAnchor;
+    private static double lastMoveBrg;
+    private static boolean hasMoveBrg;
     private static boolean hasLastLoc;
     private static long lastLocAt;
     private static boolean lastNoGpsSent;
     private static long offRouteSince;
     private static boolean offRoute;
-    private static boolean wrongWay;
+    private static long nextImgSeq = System.currentTimeMillis() / 100L;
+    private static long lastStateLogAt;
+    private static String lastCueLog = "";
     private static boolean bandReady;
     private static boolean lastFrameHadTiles;
     private static boolean refreshWhenIdle;
@@ -171,64 +171,6 @@ final class NavigationBridge {
     private static long activeImgStartedAt;
     private static int activeImgInFlight;
     private static final ArrayDeque<String> pendingChunks = new ArrayDeque<>();
-
-    private static SensorManager sensorManager;
-    private static boolean compassActive;
-    private static boolean hasCompass;
-    private static double compassAzimuth;
-    private static double compassSin;
-    private static double compassCos;
-    private static double lastSentCompass = -999.0;
-    private static final float[] ROT_MAT = new float[9];
-    private static final float[] REMAP_MAT = new float[9];
-    private static final float[] ORIENT = new float[3];
-    private static final SensorEventListener COMPASS_LISTENER = new SensorEventListener() {
-        @Override
-        public void onSensorChanged(SensorEvent event) {
-            if (event.sensor.getType() != Sensor.TYPE_ROTATION_VECTOR) return;
-            SensorManager.getRotationMatrixFromVector(ROT_MAT, event.values);
-            int rot = currentDisplayRotation();
-            int ax = SensorManager.AXIS_X, ay = SensorManager.AXIS_Y;
-            if (rot == Surface.ROTATION_90) { ax = SensorManager.AXIS_Y; ay = SensorManager.AXIS_MINUS_X; }
-            else if (rot == Surface.ROTATION_180) { ax = SensorManager.AXIS_MINUS_X; ay = SensorManager.AXIS_MINUS_Y; }
-            else if (rot == Surface.ROTATION_270) { ax = SensorManager.AXIS_MINUS_Y; ay = SensorManager.AXIS_X; }
-            SensorManager.remapCoordinateSystem(ROT_MAT, ax, ay, REMAP_MAT);
-            SensorManager.getOrientation(REMAP_MAT, ORIENT);
-            double deg = AnchorMath.normAngle(Math.toDegrees(ORIENT[0]));
-            double rad = Math.toRadians(deg);
-            if (!hasCompass) {
-                compassSin = Math.sin(rad);
-                compassCos = Math.cos(rad);
-                hasCompass = true;
-            } else {
-                // Smooth low-pass filter on the unit circle so 359 <-> 1 deg never jumps.
-                compassSin = compassSin * 0.72 + Math.sin(rad) * 0.28;
-                compassCos = compassCos * 0.72 + Math.cos(rad) * 0.28;
-            }
-            compassAzimuth = AnchorMath.normAngle(Math.toDegrees(Math.atan2(compassSin, compassCos)));
-            if (!bandReady || activeSessionId == null || !hasLastLoc) return;
-            if (lastSpd >= COMPASS_SPEED_CUTOFF_MPS) return;
-            // Route-up map stays aligned to the route; only the puck follows phone compass.
-            lastBrg = compassAzimuth;
-            boolean nextWrongWay = hasRouteInfo
-                    && Math.abs(AnchorMath.signedAngle(compassAzimuth - lastRouteBrg)) > WRONG_WAY_DEG;
-            if (nextWrongWay != wrongWay) {
-                wrongWay = nextWrongWay;
-                scheduleSend();
-            }
-            long now = System.currentTimeMillis();
-            if (Math.abs(AnchorMath.signedAngle(compassAzimuth - lastSentCompass)) >= COMPASS_PUSH_DEG
-                    && now - lastPosAt >= POS_MIN_GAP_MS) {
-                lastPosAt = now;
-                lastSentCompass = compassAzimuth;
-                sendJson(SparseMapProtocol.formatPosJson(lastLat, lastLng, lastBrg, lastSpd));
-            }
-        }
-
-        @Override
-        public void onAccuracyChanged(Sensor sensor, int accuracy) {
-        }
-    };
 
     private static final Runnable SEND_RUNNABLE = NavigationBridge::runScheduledSend;
     private static final Runnable TRIP_WATCHDOG = NavigationBridge::checkTripStale;
@@ -403,15 +345,28 @@ final class NavigationBridge {
     }
 
     private static void maybeAutoInstallAsync(boolean installed, int currentVc) {
-        if (installingRpk || activeSessionId != null) return;
+        if (installingRpk) {
+            XposedCtx.log(TAG, "Auto-install skipped: install already running");
+            return;
+        }
+        if (activeSessionId != null) {
+            XposedCtx.log(TAG, "Auto-install deferred: trip active");
+            return;
+        }
         if (installed && currentVc >= NavConfig.BAND_APP_VERSION_CODE) {
             autoInstallTriedVc = NavConfig.BAND_APP_VERSION_CODE;
             return;
         }
-        if (autoInstallTriedVc == NavConfig.BAND_APP_VERSION_CODE) return;
+        if (autoInstallTriedVc == NavConfig.BAND_APP_VERSION_CODE) {
+            XposedCtx.log(TAG, "Auto-install skipped: already tried vc=" + autoInstallTriedVc);
+            return;
+        }
         autoInstallTriedVc = NavConfig.BAND_APP_VERSION_CODE;
         io.github.libxposed.api.XposedModule mod = XposedCtx.module();
-        if (mod == null) return;
+        if (mod == null) {
+            XposedCtx.log(TAG, "Auto-install skipped: module handle null");
+            return;
+        }
         String apkPath;
         try {
             apkPath = mod.getModuleApplicationInfo().sourceDir;
@@ -419,7 +374,10 @@ final class NavigationBridge {
             XposedCtx.logErr(TAG, "Cannot locate module APK for auto-install", t);
             return;
         }
-        if (apkPath == null || apkPath.isEmpty()) return;
+        if (apkPath == null || apkPath.isEmpty()) {
+            XposedCtx.log(TAG, "Auto-install skipped: empty module sourceDir");
+            return;
+        }
         XposedCtx.log(TAG, "Auto-installing " + NavConfig.BAND_APP_PKG + " "
                 + NavConfig.BAND_APP_VERSION_NAME + " (current vc=" + (installed ? currentVc : -1) + ")");
         new Thread(() -> {
@@ -514,41 +472,56 @@ final class NavigationBridge {
             maybeTriggerVibration(next);
             scheduleSend();
 
-                if (hasLoc) {
-                    lastLat = lat;
-                    lastLng = lng;
-                    lastLocAt = now;
-                    if (lastNoGpsSent) {
-                        lastNoGpsSent = false;
-                        scheduleSend();
-                    }
-                    if (Double.isFinite(brg) && !(brg == 0.0 && hasLastLoc && spd < 0.5)) {
-                        lastGpsBrg = AnchorMath.normAngle(brg);
-                    } else if (!hasLastLoc && currentRoute != null && currentRoute.length >= 4) {
-                        lastGpsBrg = AnchorMath.bearingDeg(currentRoute[0], currentRoute[1], currentRoute[2], currentRoute[3]);
-                    }
-                    lastSpd = Double.isFinite(spd) ? Math.max(0.0, spd) : 0.0;
-                    hasLastLoc = true;
-                    updateRouteState(now);
-                    if (lastSpd < COMPASS_SPEED_CUTOFF_MPS) {
-                        lastMapBrg = hasRouteInfo ? lastRouteBrg : lastGpsBrg;
-                        lastBrg = hasCompass ? compassAzimuth : lastMapBrg;
-                        wrongWay = hasCompass && hasRouteInfo
-                                && Math.abs(AnchorMath.signedAngle(compassAzimuth - lastRouteBrg)) > WRONG_WAY_DEG;
-                    } else {
-                        lastMapBrg = lastGpsBrg;
-                        lastBrg = lastGpsBrg;
-                        wrongWay = false;
-                    }
-                    if (bandReady) {
-                        if (now - lastPosAt >= POS_MIN_GAP_MS) {
-                            lastPosAt = now;
-                            lastSentCompass = lastBrg;
-                            sendJson(SparseMapProtocol.formatPosJson(lastLat, lastLng, lastBrg, lastSpd));
-                        }
-                        maybePushMap(false, "");
+            if (hasLoc) {
+                lastLat = lat;
+                lastLng = lng;
+                lastLocAt = now;
+                if (lastNoGpsSent) {
+                    lastNoGpsSent = false;
+                    scheduleSend();
+                }
+                if (!hasCourseAnchor) {
+                    courseAnchorLat = lat;
+                    courseAnchorLng = lng;
+                    hasCourseAnchor = true;
+                } else {
+                    double moved = AnchorMath.distanceMeters(courseAnchorLat, courseAnchorLng, lat, lng);
+                    if (moved >= MIN_COURSE_MOVE_M) {
+                        lastMoveBrg = AnchorMath.bearingDeg(courseAnchorLat, courseAnchorLng, lat, lng);
+                        hasMoveBrg = true;
+                        courseAnchorLat = lat;
+                        courseAnchorLng = lng;
                     }
                 }
+                lastSpd = Double.isFinite(spd) ? Math.max(0.0, spd) : 0.0;
+                hasLastLoc = true;
+                updateRouteState(now);
+                // Pure driving orientation: never let a phone sitting sideways hijack heading.
+                if (Double.isFinite(brg) && brg > 0.0 && (lastSpd >= MOVE_BEARING_SPEED_MPS || !hasMoveBrg)) {
+                    lastGpsBrg = AnchorMath.normAngle(brg);
+                } else if (hasMoveBrg) {
+                    lastGpsBrg = lastMoveBrg;
+                } else if (hasRouteInfo) {
+                    lastGpsBrg = lastRouteBrg;
+                }
+                lastMapBrg = (lastSpd >= MOVE_BEARING_SPEED_MPS && hasMoveBrg)
+                        ? lastGpsBrg
+                        : (hasRouteInfo ? lastRouteBrg : lastGpsBrg);
+                lastBrg = lastGpsBrg;
+                if (now - lastStateLogAt >= 5_000L) {
+                    lastStateLogAt = now;
+                    XposedCtx.log(TAG, String.format(Locale.ROOT,
+                            "Guidance: spd=%.1f rawBrg=%.0f mapBrg=%.0f puckBrg=%.0f turnM=%d polyTurnM=%d cue=%s",
+                            lastSpd, brg, lastMapBrg, lastBrg, turnM, polyTurnMeters, m.cueCode));
+                }
+                if (bandReady) {
+                    if (now - lastPosAt >= POS_MIN_GAP_MS) {
+                        lastPosAt = now;
+                        sendJson(SparseMapProtocol.formatPosJson(lastLat, lastLng, lastBrg, lastSpd));
+                    }
+                    maybePushMap(false, "");
+                }
+            }
         });
     }
 
@@ -662,18 +635,19 @@ final class NavigationBridge {
         activeImgInFlight = 0;
         hasRouteInfo = false;
         polyTurnMeters = -1;
+        polyTurnAngleDeg = 0.0;
         secondTurnCue = "";
+        hasCourseAnchor = false;
+        hasMoveBrg = false;
         lastLocAt = 0L;
         lastNoGpsSent = false;
         offRouteSince = 0L;
         offRoute = false;
-        wrongWay = false;
         lastMpp = AnchorMath.DEFAULT_MPP;
         currentTrafficColor = "";
         currentTrafficDots = null;
         MAP_PROTO.resetSession();
         lastTripSignalAt = System.currentTimeMillis();
-        startCompass();
         MAIN.removeCallbacks(TRIP_WATCHDOG);
         MAIN.postDelayed(TRIP_WATCHDOG, TRIP_WATCHDOG_INTERVAL_MS);
         pendingLaunch = shouldAutoLaunch(sessionId);
@@ -689,6 +663,10 @@ final class NavigationBridge {
             endSession();
             return;
         }
+        // Keep watch link alive during long straight stretches with unchanged nav text.
+        if (bandReady) {
+            sendJson("{\"t\":\"hb\"}");
+        }
         boolean noGps = lastLocAt > 0L && (now - lastLocAt > NO_GPS_MS);
         if (noGps != lastNoGpsSent) {
             lastNoGpsSent = noGps;
@@ -701,6 +679,7 @@ final class NavigationBridge {
         if (currentRoute == null || currentRoute.length < 4 || !hasLastLoc) {
             hasRouteInfo = false;
             polyTurnMeters = -1;
+            polyTurnAngleDeg = 0.0;
             secondTurnCue = "";
             offRouteSince = 0L;
             offRoute = false;
@@ -714,6 +693,7 @@ final class NavigationBridge {
         hasRouteInfo = true;
         lastRouteBrg = ri.routeBearingDeg;
         polyTurnMeters = ri.nextTurnDistM;
+        polyTurnAngleDeg = ri.nextTurnAngleDeg;
         secondTurnCue = ri.secondTurnCue;
         if (ri.crossTrackM > OFF_ROUTE_METERS) {
             if (offRouteSince == 0L) offRouteSince = now;
@@ -726,7 +706,6 @@ final class NavigationBridge {
 
     private static void endSession() {
         MAIN.removeCallbacks(TRIP_WATCHDOG);
-        stopCompass();
         clearLaunchedSession();
         activeSessionId = null;
         activeNotifKey = null;
@@ -744,13 +723,15 @@ final class NavigationBridge {
         currentRoute = null;
         hasRouteInfo = false;
         polyTurnMeters = -1;
+        polyTurnAngleDeg = 0.0;
         secondTurnCue = "";
+        hasCourseAnchor = false;
+        hasMoveBrg = false;
         hasLastLoc = false;
         lastLocAt = 0L;
         lastNoGpsSent = false;
         offRouteSince = 0L;
         offRoute = false;
-        wrongWay = false;
         lastMpp = AnchorMath.DEFAULT_MPP;
         bandReady = false;
         currentTrafficColor = "";
@@ -778,47 +759,6 @@ final class NavigationBridge {
             return false;
         }
         return true;
-    }
-
-    private static void startCompass() {
-        if (compassActive || appContext == null) return;
-        try {
-            if (sensorManager == null) {
-                sensorManager = (SensorManager) appContext.getSystemService(Context.SENSOR_SERVICE);
-            }
-            if (sensorManager == null) return;
-            Sensor rot = sensorManager.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR);
-            if (rot != null) {
-                sensorManager.registerListener(COMPASS_LISTENER, rot, SensorManager.SENSOR_DELAY_UI, MAIN);
-                compassActive = true;
-            }
-        } catch (Throwable t) {
-            XposedCtx.logErr(TAG, "Compass start failed", t);
-        }
-    }
-
-    private static void stopCompass() {
-        if (!compassActive || sensorManager == null) return;
-        try {
-            sensorManager.unregisterListener(COMPASS_LISTENER);
-        } catch (Throwable ignored) {
-        }
-        compassActive = false;
-        hasCompass = false;
-        lastSentCompass = -999.0;
-    }
-
-    @SuppressWarnings("deprecation")
-    private static int currentDisplayRotation() {
-        try {
-            if (appContext == null) return Surface.ROTATION_0;
-            WindowManager wm = (WindowManager) appContext.getSystemService(Context.WINDOW_SERVICE);
-            if (wm != null && wm.getDefaultDisplay() != null) {
-                return wm.getDefaultDisplay().getRotation();
-            }
-        } catch (Throwable ignored) {
-        }
-        return Surface.ROTATION_0;
     }
 
     private static void maybeTriggerVibration(Step s) {
@@ -920,7 +860,7 @@ final class NavigationBridge {
                 return;
             }
             boolean alreadySendingFirst = bandReady && activeImgId != -1L
-                    && (System.currentTimeMillis() - activeImgStartedAt < 2_500L);
+                    && (System.currentTimeMillis() - activeImgStartedAt < 4_000L);
             bandReady = true;
             sendJson("{\"t\":\"welcome\"}");
             resetSendCache();
@@ -928,7 +868,6 @@ final class NavigationBridge {
             sendNow();
             if (hasLastLoc) {
                 lastPosAt = System.currentTimeMillis();
-                lastSentCompass = lastBrg;
                 sendJson(SparseMapProtocol.formatPosJson(lastLat, lastLng, lastBrg, lastSpd));
             }
             if (!alreadySendingFirst && hasLastLoc && currentRoute != null) {
@@ -997,7 +936,7 @@ final class NavigationBridge {
                 lastLat, lastLng, AnchorMath.RX0, AnchorMath.RY0, lastMapBrg, lastMpp);
         double[] routeCopy = currentRoute;
         double uLat = lastLat, uLng = lastLng;
-        long imgId = (now / 100L) % 100_000_000L;
+        long imgId = ++nextImgSeq;
         MAP_PROTO.recordImageSent(anchor, now);
         activeImgId = imgId;
         activeImgStartedAt = now;
@@ -1358,6 +1297,19 @@ final class NavigationBridge {
             int turnM = s.turnMeters >= 0 ? s.turnMeters : polyTurnMeters;
             boolean noGps = lastLocAt > 0L && (System.currentTimeMillis() - lastLocAt > NO_GPS_MS);
             String instr = stripTurnVerb(s.instruction);
+            String cue = s.maneuver.cueCode;
+            // Avoid mysterious dot icon: fall back to polyline turn geometry, then straight arrow.
+            if ("q".equals(cue) || cue.isEmpty()) {
+                if (hasRouteInfo && Math.abs(polyTurnAngleDeg) >= 28.0 && (turnM < 0 || turnM <= 300)) {
+                    cue = AnchorMath.cueForTurnAngle(polyTurnAngleDeg);
+                } else {
+                    cue = "s";
+                }
+            }
+            if (!cue.equals(lastCueLog)) {
+                lastCueLog = cue;
+                XposedCtx.log(TAG, "Cue=" + cue + " (raw=" + s.maneuver.name() + ") instr=\"" + instr + "\" turnM=" + turnM);
+            }
             JSONObject msg = new JSONObject()
                     .put("t", "nav")
                     .put("d", s.distance)
@@ -1367,11 +1319,10 @@ final class NavigationBridge {
                     .put("tcol", currentTrafficColor)
                     .put("p", s.progress)
                     .put("k", s.iconKey != null ? s.iconKey : "")
-                    .put("m", s.maneuver.cueCode)
+                    .put("m", cue)
                     .put("spd", Math.round(lastSpd * 10.0) / 10.0);
             if (turnM >= 0) msg.put("tm", turnM);
             if (!secondTurnCue.isEmpty()) msg.put("then", secondTurnCue);
-            if (wrongWay) msg.put("ww", 1);
             if (offRoute) msg.put("off", 1);
             if (noGps) msg.put("ngps", 1);
             if (s.remainingMeters >= 0) msg.put("rm", s.remainingMeters);

@@ -314,9 +314,9 @@ try { fileApi = require('@system.file') } catch (e) {}
 try { device = require('@system.device') } catch (e) {}
 
 const CHECK_TIMEOUT_MS = 12000
-const LINK_LOST_MS = 15000
-const LINK_CLOSE_MS = 45000
-const NO_GPS_MS = 10000
+const LINK_LOST_MS = 25000
+const LINK_CLOSE_MS = 90000
+const NO_GPS_MS = 25000
 const EXIT_DELAY_MS = 1800
 const NEUTRAL_COLOR = '#f5f7fa'
 const KNOWN_CUES = { l: 1, r: 1, sl: 1, sr: 1, hl: 1, hr: 1, kl: 1, kr: 1, rb: 1, u: 1, s: 1, a: 1, q: 1 }
@@ -386,7 +386,7 @@ function parseArriveTime(arr) {
 
 function iconForCue(cue) {
   const c = String(cue || '').toLowerCase()
-  return KNOWN_CUES[c] ? '/common/turn_w3/' + c + '.png' : '/common/turn_w3/q.png'
+  return KNOWN_CUES[c] ? '/common/turn_w3/' + c + '.png' : '/common/turn_w3/s.png'
 }
 
 function formatDistParts(meters, fallbackText) {
@@ -647,6 +647,11 @@ export default {
       linkLost = false
     }
     try { if (recv && recv.handle(m)) return } catch (e) {}
+    if (m.t === 'hb') {
+      this.tripState = 'active'
+      this.refreshStatusPill()
+      return
+    }
     if (m.t === 'pos') {
       this.tripState = 'active'
       if (exitTimer) { clearTimeout(exitTimer); exitTimer = null }
