@@ -42,7 +42,7 @@ final class MapsWearHook {
     static final String ACTION_STOPPED = "net.wastu.mifitness.enhanced.MAPS_STOPPED";
     static final String ACTION_REQUEST_ROUTE = "net.wastu.mifitness.enhanced.REQUEST_ROUTE";
 
-    private static final long MIN_GUIDANCE_GAP_MS = 450L;
+    private static final long MIN_GUIDANCE_GAP_MS = 200L;
     private static final double CORRIDOR_REFRESH_M = 2_500.0;
 
     private static volatile Application appContext;

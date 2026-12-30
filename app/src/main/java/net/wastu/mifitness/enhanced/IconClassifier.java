@@ -384,27 +384,26 @@ final class IconClassifier {
         return maneuver.name() + "|" + norm;
     }
 
-    static final java.util.List<Integer> OFF_ROUTE_PATTERN = Arrays.asList(500);
+    static final java.util.List<Integer> OFF_ROUTE_PATTERN = Arrays.asList(550);
+    private static final java.util.List<Integer> TURN_ALERT = Arrays.asList(450);
+    private static final java.util.List<Integer> ARRIVAL_ALERT = Arrays.asList(600);
 
-    /** Motorcycle pulse-count 2/59 vibration arrays (on/off ms); straight is silent. */
+    /** Single solid wrist alert (no multi-pulse patterns); straight is silent. */
     static java.util.List<Integer> patternFor(Maneuver m) {
         switch (m) {
             case LEFT:
             case SLIGHT_LEFT:
             case SHARP_LEFT:
             case KEEP_LEFT:
-                return Arrays.asList(150, 120, 150, 120, 150);
             case RIGHT:
             case SLIGHT_RIGHT:
             case SHARP_RIGHT:
             case KEEP_RIGHT:
-                return Arrays.asList(260, 180, 260);
             case UTURN:
-                return Arrays.asList(400, 160, 400);
-            case DESTINATION:
-                return Arrays.asList(320, 160, 320, 160, 320);
             case ROUNDABOUT:
-                return Arrays.asList(200, 140, 200);
+                return TURN_ALERT;
+            case DESTINATION:
+                return ARRIVAL_ALERT;
             case STRAIGHT:
             default:
                 return java.util.Collections.emptyList();

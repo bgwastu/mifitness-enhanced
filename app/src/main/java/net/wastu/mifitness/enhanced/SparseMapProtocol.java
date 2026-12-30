@@ -14,15 +14,15 @@ import java.util.Locale;
  */
 final class SparseMapProtocol {
 
-    static final int MAX_CHUNK_B64 = 3600;
+    static final int MAX_CHUNK_B64 = 3840;
     static final int WINDOW_SIZE = 4;
-    static final long MIN_IMAGE_GAP_MS = 300L;
-    static final long MIN_ZOOM_GAP_MS = 1_500L;
+    static final long MIN_IMAGE_GAP_MS = 150L;
+    static final long MIN_ZOOM_GAP_MS = 600L;
     static final long TURN_HOLD_MS = 0L;
     static final int RESET_IMAGE_LIMIT = 80;
     static final int RESET_MIN_TURN_METERS = 200;
 
-    static final double PROGRESS_REDRAW_PX = 20.0;
+    static final double PROGRESS_REDRAW_PX = 10.0;
     private AnchorMath.Anchor lastAnchor;
     private long lastImageSentAt;
     private long turnExceedSince;

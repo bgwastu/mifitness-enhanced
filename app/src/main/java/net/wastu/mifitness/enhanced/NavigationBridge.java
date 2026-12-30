@@ -69,7 +69,7 @@ final class NavigationBridge {
     private static final long MIN_GAP_MS = 1_500L;
     private static final long ACTIVE_WINDOW_MS = 30_000L;
     private static final long WEAR_FRESH_MS = 15_000L;
-    private static final long POS_MIN_GAP_MS = 250L;
+    private static final long POS_MIN_GAP_MS = 150L;
     private static final long IMG_TIMEOUT_MS = 5_000L;
     private static final long TRIP_STALE_MS = 60_000L;
     private static final long TRIP_WATCHDOG_INTERVAL_MS = 5_000L;
@@ -151,7 +151,7 @@ final class NavigationBridge {
     private static double lastRouteBrg;
     private static double lastMapBrg;
     private static AnchorMath.View lastView = new AnchorMath.View(AnchorMath.DEFAULT_MPP, AnchorMath.RX0, false);
-    private static double zoomSpd = 8.0;
+    private static double zoomSpd = 6.0;
     private static long lastZoomChangeAt;
     private static int bandScreenH = AnchorMath.DEFAULT_PAGE_H;
     private static int polyTurnMeters = -1;
@@ -713,7 +713,7 @@ final class NavigationBridge {
         offRouteSince = 0L;
         offRoute = false;
         lastView = new AnchorMath.View(AnchorMath.DEFAULT_MPP, AnchorMath.RX0, false);
-        zoomSpd = 8.0;
+        zoomSpd = 6.0;
         lastZoomChangeAt = 0L;
         currentTrafficColor = "";
         currentTrafficDots = null;
@@ -824,7 +824,7 @@ final class NavigationBridge {
         offRouteSince = 0L;
         offRoute = false;
         lastView = new AnchorMath.View(AnchorMath.DEFAULT_MPP, AnchorMath.RX0, false);
-        zoomSpd = 8.0;
+        zoomSpd = 6.0;
         lastZoomChangeAt = 0L;
         bandReady = false;
         currentTrafficColor = "";
@@ -998,8 +998,12 @@ final class NavigationBridge {
             pendingChunks.clear();
             if ("imgok".equals(type) && refreshWhenIdle && bandReady && activeSessionId != null && canRenderMap()) {
                 refreshWhenIdle = false;
-                MAP_PROTO.resetSession();
-                maybePushMap(true, "none");
+                if (!lastFrameHadTiles) {
+                    MAP_PROTO.resetSession();
+                    maybePushMap(true, "none");
+                } else {
+                    maybePushMap(false, "");
+                }
             }
         }
     }
@@ -1022,6 +1026,7 @@ final class NavigationBridge {
                 activeImgInFlight = 0;
                 pendingChunks.clear();
             } else {
+                refreshWhenIdle = true;
                 return;
             }
         }

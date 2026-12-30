@@ -63,8 +63,8 @@ public class NavigationCoreTest {
         double lat0 = -6.5685, lng0 = 107.7612;
         AnchorMath.Layout l = AnchorMath.layoutFor(520);
         double[] dists = {200, 150, 120, 100, 60, 25, 5};
-        // With v3.3.0 forward headroom (arrowY=235 - PIN_TOP_SAFE=67 = 168 px, 0.9x margin = 151 px):
-        double[] expected = {1.6, 1.0, 0.8, 0.8, 0.6, 0.6, 0.6};
+        // With v3.3.0 forward headroom (arrowY=235 - PIN_TOP_SAFE=67 = 168 px, 0.9x margin = 151 px) and 0.5 floor:
+        double[] expected = {1.6, 1.0, 0.8, 0.8, 0.5, 0.5, 0.5};
         for (int i = 0; i < dists.length; i++) {
             double[] r = {lat0, lng0, lat0 + dLat(dists[i]), lng0};
             AnchorMath.View v = AnchorMath.planView(r, lat0, lng0, 0, 10, -1, (int) dists[i], false, 1.6, true, 10_000, l.viewH, l.arrowY);
@@ -76,14 +76,15 @@ public class NavigationCoreTest {
         double[] slice = {lat0, lng0, lat0 + dLat(200), lng0};
         assertFalse(AnchorMath.planView(slice, lat0, lng0, 0, 14, -1, 2000, false, 1.6, false, 10_000, l.viewH, l.arrowY).dest);
 
-        // Off-route zooms out >= 2.0.
-        AnchorMath.View off = AnchorMath.planView(slice, lat0, lng0, 0, 6, 80, 150, true, 1.0, true, 10_000, l.viewH, l.arrowY);
+        // Off-route zooms out >= 1.6.
+        AnchorMath.View off = AnchorMath.planView(slice, lat0, lng0, 0, 6, 80, 150, true, 0.8, true, 10_000, l.viewH, l.arrowY);
         assertFalse(off.dest);
-        assertTrue(off.mpp >= 2.0);
+        assertTrue(off.mpp >= 1.6);
 
-        // Null route speed zoom obeys 4 s zoom-out hold.
-        assertEquals(1.0, AnchorMath.planView(null, lat0, lng0, 0, 20, -1, -1, false, 1.0, false, 1_000, l.viewH, l.arrowY).mpp, 1e-6);
-        assertTrue(AnchorMath.planView(null, lat0, lng0, 0, 20, -1, -1, false, 1.0, false, 5_000, l.viewH, l.arrowY).mpp >= 2.0);
+        // City speed (8 m/s = 29 km/h) stays tight (<= 1.0 m/px); high speed (28 m/s = 101 km/h) zooms out >= 1.6.
+        assertTrue(AnchorMath.planView(null, lat0, lng0, 0, 8, -1, -1, false, 0.8, false, 10_000, l.viewH, l.arrowY).mpp <= 1.0);
+        assertEquals(0.8, AnchorMath.planView(null, lat0, lng0, 0, 28, -1, -1, false, 0.8, false, 1_000, l.viewH, l.arrowY).mpp, 1e-6);
+        assertTrue(AnchorMath.planView(null, lat0, lng0, 0, 28, -1, -1, false, 0.8, false, 5_000, l.viewH, l.arrowY).mpp >= 1.6);
     }
 
     @Test
@@ -149,11 +150,11 @@ public class NavigationCoreTest {
 
         assertTrue(IconClassifier.patternFor(IconClassifier.Maneuver.STRAIGHT).isEmpty());
         assertTrue(IconClassifier.patternFor(IconClassifier.Maneuver.UNKNOWN).isEmpty());
-        assertEquals(5, IconClassifier.patternFor(IconClassifier.Maneuver.LEFT).size());
-        assertEquals(3, IconClassifier.patternFor(IconClassifier.Maneuver.RIGHT).size());
-        assertEquals(3, IconClassifier.patternFor(IconClassifier.Maneuver.UTURN).size());
-        assertEquals(5, IconClassifier.patternFor(IconClassifier.Maneuver.DESTINATION).size());
-        assertEquals(Collections.singletonList(500), IconClassifier.OFF_ROUTE_PATTERN);
+        assertEquals(Collections.singletonList(450), IconClassifier.patternFor(IconClassifier.Maneuver.LEFT));
+        assertEquals(Collections.singletonList(450), IconClassifier.patternFor(IconClassifier.Maneuver.RIGHT));
+        assertEquals(Collections.singletonList(450), IconClassifier.patternFor(IconClassifier.Maneuver.UTURN));
+        assertEquals(Collections.singletonList(600), IconClassifier.patternFor(IconClassifier.Maneuver.DESTINATION));
+        assertEquals(Collections.singletonList(550), IconClassifier.OFF_ROUTE_PATTERN);
 
         assertTrue(IconClassifier.isCloseDistance("80\u00a0m", 100));
         assertFalse(IconClassifier.isCloseDistance("1.2 km", 220));
@@ -172,11 +173,11 @@ public class NavigationCoreTest {
         sp.recordImageSent(a, 1000L);
 
         assertEquals("", sp.shouldSendImage(lat0 + dLat(1), lng0, 0.0, 0.0, 1.0, false, false, "", 4000L, arrowY));
-        assertEquals("", sp.shouldSendImage(lat0 + dLat(10), lng0, 0.0, 5.0, 1.0, false, false, "", 4000L, arrowY));
-        assertEquals("progress", sp.shouldSendImage(lat0 + dLat(25), lng0, 0.0, 5.0, 1.0, false, false, "", 4000L, arrowY));
+        assertEquals("", sp.shouldSendImage(lat0 + dLat(6), lng0, 0.0, 5.0, 1.0, false, false, "", 4000L, arrowY));
+        assertEquals("progress", sp.shouldSendImage(lat0 + dLat(12), lng0, 0.0, 5.0, 1.0, false, false, "", 4000L, arrowY));
         assertEquals("turn", sp.shouldSendImage(lat0 + dLat(5), lng0, 40.0, 5.0, 1.0, false, false, "", 1400L, arrowY));
-        assertEquals("", sp.shouldSendImage(lat0, lng0, 0.0, 0.0, 1.6, false, false, "", 2000L, arrowY));
-        assertEquals("zoom", sp.shouldSendImage(lat0, lng0, 0.0, 0.0, 1.6, false, false, "", 3000L, arrowY));
+        assertEquals("", sp.shouldSendImage(lat0, lng0, 0.0, 0.0, 1.6, false, false, "", 1400L, arrowY));
+        assertEquals("zoom", sp.shouldSendImage(lat0, lng0, 0.0, 0.0, 1.6, false, false, "", 2000L, arrowY));
 
         byte[] payload = new byte[6400];
         for (int i = 0; i < payload.length; i++) payload[i] = (byte) (i * 31);

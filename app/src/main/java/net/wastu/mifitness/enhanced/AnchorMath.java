@@ -14,9 +14,9 @@ final class AnchorMath {
     static final int RY0 = 335;
     static final int NEW_Y_MARGIN = 20;
     static final int X_LIMIT = 60;
-    static final double TURN_LIMIT = 25.0;
-    static final double DEFAULT_MPP = 1.6;
-    static final double[] MPP_STEPS = {0.6, 0.8, 1.0, 1.25, 1.6, 2.0, 2.4};
+    static final double TURN_LIMIT = 15.0;
+    static final double DEFAULT_MPP = 0.8;
+    static final double[] MPP_STEPS = {0.5, 0.6, 0.8, 1.0, 1.25, 1.6, 2.0, 2.4};
     static final double DEST_CAP_MPP = 1.6;
     static final double DEST_FIT_MAX_M = 400.0;
     static final double DEST_SLICE_TOL_M = 300.0;
@@ -105,12 +105,13 @@ final class AnchorMath {
             }
         }
 
-        double raw = Math.max(1.0, Math.min(2.4, 0.85 + 0.078 * Math.max(0.0, zoomSpd)));
+        // Tight city diameter (0.6-1.0 m/px under 40 km/h); widen past 1.6 only at high/highway speed.
+        double raw = Math.max(0.6, Math.min(2.4, 0.4 + 0.055 * Math.max(0.0, zoomSpd)));
         if (offRoute) {
-            raw = Math.max(raw, 2.0);
+            raw = Math.max(raw, 1.6);
         } else if (turnM >= 0) {
             double forwardPx = Math.max(40.0, arrowY - minY);
-            raw = Math.min(raw, Math.max(1.0, (turnM + 10.0) / forwardPx));
+            raw = Math.min(raw, Math.max(0.6, (turnM + 10.0) / forwardPx));
         }
         double nextMpp = currentMpp;
         boolean outRatio = raw / currentMpp >= ZOOM_DEADBAND;
