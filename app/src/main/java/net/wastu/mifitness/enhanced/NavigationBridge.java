@@ -69,7 +69,7 @@ final class NavigationBridge {
     private static final long MIN_GAP_MS = 1_500L;
     private static final long ACTIVE_WINDOW_MS = 30_000L;
     private static final long WEAR_FRESH_MS = 15_000L;
-    private static final long POS_MIN_GAP_MS = 450L;
+    private static final long POS_MIN_GAP_MS = 250L;
     private static final long IMG_TIMEOUT_MS = 5_000L;
     private static final long TRIP_STALE_MS = 60_000L;
     private static final long TRIP_WATCHDOG_INTERVAL_MS = 5_000L;

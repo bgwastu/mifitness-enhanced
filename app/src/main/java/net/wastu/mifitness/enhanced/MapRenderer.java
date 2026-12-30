@@ -42,11 +42,11 @@ final class MapRenderer {
     private static final int DEST_PIN_COLOR = Color.parseColor("#ea4335");
     private static final int DEST_PIN_DARK = Color.parseColor("#8e1111");
 
-    private static final int JPEG_QUALITY_HIGH = 70;
-    private static final int JPEG_QUALITY_MED = 54;
-    private static final int JPEG_QUALITY_LOW = 38;
-    private static final int JPEG_SOFT_CAP = 28_000;
-    private static final int JPEG_HARD_CAP = 34_000;
+    private static final int JPEG_QUALITY_HIGH = 48;
+    private static final int JPEG_QUALITY_MED = 36;
+    private static final int JPEG_QUALITY_LOW = 26;
+    private static final int JPEG_SOFT_CAP = 16_000;
+    private static final int JPEG_HARD_CAP = 22_000;
     private static final int MAX_LABELS = 6;
     private static final float MAX_LABEL_WIDTH = 140f;
     private static final float LABEL_SIDE_MARGIN = 20f;
