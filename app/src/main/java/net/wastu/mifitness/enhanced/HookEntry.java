@@ -9,7 +9,8 @@ import io.github.libxposed.api.XposedModule;
 public class HookEntry extends XposedModule {
 
     private static final String TAG = "MiFitnessEnhanced";
-    private static final String TARGET_PKG = "com.xiaomi.wearable";
+    private static final String TARGET_MI_FITNESS = "com.xiaomi.wearable";
+    private static final String TARGET_MAPS = "com.google.android.apps.maps";
 
     static final NavConfig CONFIG = new NavConfig();
     private SharedPreferences remotePrefs;
@@ -25,14 +26,17 @@ public class HookEntry extends XposedModule {
 
     @Override
     public void onPackageReady(@NonNull PackageReadyParam param) {
-        if (!TARGET_PKG.equals(param.getPackageName())) {
-            return;
-        }
+        String pkg = param.getPackageName();
         XposedCtx.attach(this);
-        loadRemoteConfig();
-        ClassLoader cl = param.getClassLoader();
-        NoTrackHooks.install(cl);
-        NotificationHooks.install(cl, param.getApplicationInfo().sourceDir);
+        if (TARGET_MI_FITNESS.equals(pkg)) {
+            loadRemoteConfig();
+            ClassLoader cl = param.getClassLoader();
+            NoTrackHooks.install(cl);
+            NotificationHooks.install(cl, param.getApplicationInfo().sourceDir);
+        } else if (TARGET_MAPS.equals(pkg)) {
+            loadRemoteConfig();
+            MapsWearProbe.install(param.getClassLoader(), param.getApplicationInfo().sourceDir);
+        }
     }
 
     private void loadRemoteConfig() {
