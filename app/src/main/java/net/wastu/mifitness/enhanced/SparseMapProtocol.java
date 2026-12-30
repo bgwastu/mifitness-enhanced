@@ -6,18 +6,18 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * Pure-Java sparse-map policy and chunker matching TanDuy274/BandNav's Band 10 safety rules:
- * - min 4 s gap between images (target 10-30 s in motion)
- * - standing-still filter (<0.5 m/s, <3 m, <10 deg)
- * - sustained turn (>35 deg for >=2 s)
- * - base64 chunk <= 2048 chars (multiple of 4), sliding window W=2 fetch-ack
- * - optional 80-image reconnect reset when next turn > 200 m away
+ * Sparse-map policy and chunker tuned for Band 10 BLE:
+ * - min 300 ms gap between frames (1.5 s for zoom-only redraws), strictly 1 frame in flight
+ * - standing-still filter (<0.5 m/s, <3 m, <10 deg), bypassed by zoom changes
+ * - 20 px movement progress redraw + instant turn (>25 deg)
+ * - base64 chunk <= 3600 chars (multiple of 4), sliding window W=4 fetch-ack
  */
 final class SparseMapProtocol {
 
     static final int MAX_CHUNK_B64 = 3600;
     static final int WINDOW_SIZE = 4;
     static final long MIN_IMAGE_GAP_MS = 300L;
+    static final long MIN_ZOOM_GAP_MS = 1_500L;
     static final long TURN_HOLD_MS = 0L;
     static final int RESET_IMAGE_LIMIT = 80;
     static final int RESET_MIN_TURN_METERS = 200;
@@ -29,7 +29,7 @@ final class SparseMapProtocol {
     private int sessionImageCount;
     private int totalImageCount;
 
-    String shouldSendImage(double lat, double lng, double mapBrg, double spd,
+    String shouldSendImage(double lat, double lng, double mapBrg, double spd, double targetMpp,
                            boolean routeChanged, boolean forceReq, String reqWhy, long nowMs, int arrowY) {
         if (lastAnchor == null) {
             return "first";
@@ -42,6 +42,9 @@ final class SparseMapProtocol {
         }
         if (forceReq && "none".equals(reqWhy)) {
             return "none";
+        }
+        if (Math.abs(targetMpp / lastAnchor.mpp - 1.0) > 0.05 && nowMs - lastImageSentAt >= MIN_ZOOM_GAP_MS) {
+            return "zoom";
         }
         double moved = AnchorMath.distanceMeters(lastAnchor.clat, lastAnchor.clng, lat, lng);
         double headingDelta = Math.abs(AnchorMath.signedAngle(mapBrg - lastAnchor.brg));

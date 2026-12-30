@@ -150,7 +150,9 @@ final class NavigationBridge {
     private static boolean hasRouteInfo;
     private static double lastRouteBrg;
     private static double lastMapBrg;
-    private static double lastMpp = AnchorMath.DEFAULT_MPP;
+    private static AnchorMath.View lastView = new AnchorMath.View(AnchorMath.DEFAULT_MPP, AnchorMath.RX0, false);
+    private static double zoomSpd = 8.0;
+    private static long lastZoomChangeAt;
     private static int bandScreenH = AnchorMath.DEFAULT_PAGE_H;
     private static int polyTurnMeters = -1;
     private static double polyTurnAngleDeg;
@@ -513,6 +515,7 @@ final class NavigationBridge {
                     }
                 }
                 lastSpd = Double.isFinite(spd) ? Math.max(0.0, spd) : 0.0;
+                if (lastSpd >= 2.0) zoomSpd = lastSpd;
                 hasLastLoc = true;
                 updateRouteState(now);
                 // Pure Google Maps driving orientation (map and arrow always locked together):
@@ -709,7 +712,9 @@ final class NavigationBridge {
         lastNoGpsSent = false;
         offRouteSince = 0L;
         offRoute = false;
-        lastMpp = AnchorMath.DEFAULT_MPP;
+        lastView = new AnchorMath.View(AnchorMath.DEFAULT_MPP, AnchorMath.RX0, false);
+        zoomSpd = 8.0;
+        lastZoomChangeAt = 0L;
         currentTrafficColor = "";
         currentTrafficDots = null;
         MAP_PROTO.resetSession();
@@ -813,7 +818,9 @@ final class NavigationBridge {
         lastNoGpsSent = false;
         offRouteSince = 0L;
         offRoute = false;
-        lastMpp = AnchorMath.DEFAULT_MPP;
+        lastView = new AnchorMath.View(AnchorMath.DEFAULT_MPP, AnchorMath.RX0, false);
+        zoomSpd = 8.0;
+        lastZoomChangeAt = 0L;
         bandReady = false;
         currentTrafficColor = "";
         currentTrafficDots = null;
@@ -1014,14 +1021,22 @@ final class NavigationBridge {
             }
         }
         AnchorMath.Layout layout = AnchorMath.layoutFor(bandScreenH);
+        int turnM = (currentStep != null && currentStep.turnMeters >= 0) ? currentStep.turnMeters : polyTurnMeters;
+        int remM = currentStep != null ? currentStep.remainingMeters : -1;
+        AnchorMath.View plan = AnchorMath.planView(
+                currentRoute, lastLat, lastLng, lastMapBrg, zoomSpd, turnM, remM, offRoute,
+                lastView.mpp, lastView.dest, now - lastZoomChangeAt, layout.viewH, layout.arrowY);
         String why = MAP_PROTO.shouldSendImage(
-                lastLat, lastLng, lastMapBrg, lastSpd, routeDirty, forceReq, reqWhy, now, layout.arrowY);
+                lastLat, lastLng, lastMapBrg, lastSpd, plan.mpp, routeDirty, forceReq, reqWhy, now, layout.arrowY);
         if (why.isEmpty()) return;
 
         routeDirty = false;
-        lastMpp = AnchorMath.mppForSpeed(lastSpd, lastMpp);
+        if (Math.abs(plan.mpp / lastView.mpp - 1.0) > 0.05) {
+            lastZoomChangeAt = now;
+        }
+        lastView = plan;
         AnchorMath.Anchor anchor = new AnchorMath.Anchor(
-                lastLat, lastLng, AnchorMath.RX0, AnchorMath.RY0, lastMapBrg, lastMpp);
+                lastLat, lastLng, plan.rx, AnchorMath.RY0, lastMapBrg, plan.mpp);
         double[] routeCopy = currentRoute;
         double uLat = lastLat, uLng = lastLng;
         long imgId = ++nextImgSeq;
@@ -1045,6 +1060,7 @@ final class NavigationBridge {
                 List<String> chunks = SparseMapProtocol.buildImageChunks(imgId, res.jpeg, anchor);
                 long dt = System.currentTimeMillis() - t0;
                 XposedCtx.log(TAG, "Rendered map id=" + imgId + " why=" + why
+                        + " mpp=" + plan.mpp + " rx=" + plan.rx + " dest=" + plan.dest
                         + " tiles=" + res.hasTiles + " jpg=" + res.jpeg.length + "b chunks=" + chunks.size() + " in " + dt + "ms");
                 MAIN.post(() -> {
                     lastFrameHadTiles = res.hasTiles;

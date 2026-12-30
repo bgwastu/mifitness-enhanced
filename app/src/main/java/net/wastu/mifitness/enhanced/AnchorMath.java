@@ -16,13 +16,33 @@ final class AnchorMath {
     static final int X_LIMIT = 60;
     static final double TURN_LIMIT = 25.0;
     static final double DEFAULT_MPP = 1.6;
-    static final double MPP_SLOW = 1.0;
-    static final double MPP_MED = 1.6;
-    static final double MPP_FAST = 2.4;
+    static final double[] MPP_STEPS = {0.6, 0.8, 1.0, 1.25, 1.6, 2.0, 2.4};
+    static final double DEST_CAP_MPP = 1.6;
+    static final double DEST_FIT_MAX_M = 400.0;
+    static final double DEST_SLICE_TOL_M = 300.0;
+    static final int RX_SHIFT_MAX = 40;
+    static final int PIN_TOP_SAFE = 77;   // clock pill bottom (36) + margin (8) + pin height (33)
+    static final int PIN_BOT_MARGIN = 12;
+    static final int STADIUM_R = 106;
+    static final int PIN_HALF_W_MARGIN = 20; // pin half width (12) + margin (8)
+    static final long ZOOM_OUT_HOLD_MS = 4_000L;
+    static final double ZOOM_DEADBAND = 1.18;
 
     private static final double RAD = Math.PI / 180.0;
 
     private AnchorMath() {
+    }
+
+    static final class View {
+        final double mpp;
+        final int rx;
+        final boolean dest;
+
+        View(double mpp, int rx, boolean dest) {
+            this.mpp = mpp;
+            this.rx = rx;
+            this.dest = dest;
+        }
     }
 
     static final class Layout {
@@ -53,20 +73,102 @@ final class AnchorMath {
         return new Layout(h, dockH, dockTop, viewH, arrowY, compact);
     }
 
-    static double mppForSpeed(double spdMps, double currentMpp) {
-        if (currentMpp <= MPP_SLOW + 0.05) {
-            if (spdMps > 16.0) return MPP_FAST;
-            if (spdMps > 4.0) return MPP_MED;
-            return MPP_SLOW;
-        } else if (currentMpp >= MPP_FAST - 0.05) {
-            if (spdMps < 2.2) return MPP_SLOW;
-            if (spdMps < 12.0) return MPP_MED;
-            return MPP_FAST;
-        } else {
-            if (spdMps < 2.2) return MPP_SLOW;
-            if (spdMps > 16.0) return MPP_FAST;
-            return MPP_MED;
+    /**
+     * Picks the tightest quantized zoom step (and optional lateral rx shift within +-40 px)
+     * that frames the entire remaining route and destination pin inside the stadium safe area,
+     * falling back to speed/turn auto-zoom with deadband and 4 s zoom-out hold.
+     */
+    static View planView(double[] flat, double lat, double lng, double brg,
+                         double zoomSpd, int turnM, int remM, boolean offRoute,
+                         double currentMpp, boolean destActive, long sinceZoomChangeMs,
+                         int viewH, int arrowY) {
+        int minY = Math.min(PIN_TOP_SAFE, Math.max(28, arrowY - 40));
+        if (!offRoute && flat != null && flat.length >= 4) {
+            RouteInfo ri = analyzeRoute(flat, lat, lng);
+            if (ri != null) {
+                int n = flat.length / 2;
+                double along = remainingRouteMeters(flat, n, ri);
+                boolean isRealDest = along <= DEST_FIT_MAX_M && !(remM >= 0 && remM > along + DEST_SLICE_TOL_M);
+                if (isRealDest) {
+                    double cap = destActive ? DEST_CAP_MPP : Math.min(currentMpp, DEST_CAP_MPP);
+                    for (double step : MPP_STEPS) {
+                        if (step > cap + 1e-6) break;
+                        int rx = fitRx(flat, ri.segIdx + 1, n, lat, lng, brg, step, minY, viewH - PIN_BOT_MARGIN, arrowY);
+                        if (rx < 0) continue;
+                        if (step < currentMpp - 1e-6
+                                && fitRx(flat, ri.segIdx + 1, n, lat, lng, brg, step * 0.9, minY, viewH - PIN_BOT_MARGIN, arrowY) < 0) {
+                            continue;
+                        }
+                        return new View(step, rx, true);
+                    }
+                }
+            }
         }
+
+        double raw = Math.max(1.0, Math.min(2.4, 0.85 + 0.078 * Math.max(0.0, zoomSpd)));
+        if (offRoute) {
+            raw = Math.max(raw, 2.0);
+        } else if (turnM >= 0) {
+            double forwardPx = Math.max(40.0, arrowY - minY);
+            raw = Math.min(raw, Math.max(1.0, (turnM + 10.0) / forwardPx));
+        }
+        double nextMpp = currentMpp;
+        boolean outRatio = raw / currentMpp >= ZOOM_DEADBAND;
+        boolean inRatio = raw / currentMpp <= 1.0 / ZOOM_DEADBAND;
+        if (inRatio || (outRatio && sinceZoomChangeMs >= ZOOM_OUT_HOLD_MS)) {
+            nextMpp = snapMpp(raw);
+        }
+        return new View(nextMpp, RX0, false);
+    }
+
+    private static double remainingRouteMeters(double[] flat, int n, RouteInfo ri) {
+        double d = distanceMeters(ri.projLat, ri.projLng, flat[(ri.segIdx + 1) * 2], flat[(ri.segIdx + 1) * 2 + 1]);
+        for (int i = ri.segIdx + 1; i < n - 1; i++) {
+            d += distanceMeters(flat[i * 2], flat[i * 2 + 1], flat[(i + 1) * 2], flat[(i + 1) * 2 + 1]);
+        }
+        return d;
+    }
+
+    private static int fitRx(double[] flat, int startIdx, int n,
+                             double lat, double lng, double brg, double mpp,
+                             int minY, int maxY, int arrowY) {
+        double cosLat = Math.cos(lat * RAD);
+        double b = brg * RAD;
+        double sinB = Math.sin(b);
+        double cosB = Math.cos(b);
+        double lo = RX0 - RX_SHIFT_MAX;
+        double hi = RX0 + RX_SHIFT_MAX;
+        for (int i = startIdx; i < n; i++) {
+            double dN = (flat[i * 2] - lat) * M_PER_DEG;
+            double dE = (flat[i * 2 + 1] - lng) * M_PER_DEG * cosLat;
+            double fwd = dE * sinB + dN * cosB;
+            double right = dE * cosB - dN * sinB;
+            double y = arrowY - fwd / mpp;
+            if (y < minY || y > maxY) return -1;
+            double d = Math.max(0.0, STADIUM_R - (y - 17.0));
+            double sq = STADIUM_R * STADIUM_R - d * d;
+            if (sq <= 0.0) return -1;
+            double halfW = Math.sqrt(sq) - PIN_HALF_W_MARGIN;
+            if (halfW <= 0.0) return -1;
+            lo = Math.max(lo, RX0 - halfW - right / mpp);
+            hi = Math.min(hi, RX0 + halfW - right / mpp);
+            if (lo > hi) return -1;
+        }
+        double clamped = Math.max(lo, Math.min(hi, RX0));
+        return (int) Math.round(clamped);
+    }
+
+    private static double snapMpp(double raw) {
+        double best = MPP_STEPS[0];
+        double bestRatio = Double.MAX_VALUE;
+        for (double s : MPP_STEPS) {
+            double r = Math.abs(Math.log(raw / s));
+            if (r < bestRatio) {
+                bestRatio = r;
+                best = s;
+            }
+        }
+        return best;
     }
 
     static final class Anchor {
