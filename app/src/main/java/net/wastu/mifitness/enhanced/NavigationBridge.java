@@ -2,9 +2,10 @@ package net.wastu.mifitness.enhanced;
 
 import android.app.Notification;
 import android.content.Context;
+import android.content.Intent;
+import android.content.SharedPreferences;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
-import android.graphics.Color;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.Icon;
 import android.os.Bundle;
@@ -17,9 +18,6 @@ import android.text.format.DateFormat;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
-import java.lang.reflect.Field;
-import java.lang.reflect.Method;
-import java.lang.reflect.Modifier;
 import java.lang.reflect.Proxy;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -32,42 +30,33 @@ import java.util.TimeZone;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
-import de.robv.android.xposed.XC_MethodHook;
-import de.robv.android.xposed.XposedBridge;
-import de.robv.android.xposed.XposedHelpers;
-
 /**
- * Forwards Google Maps turn-by-turn notifications to OpenMemeBand's Navigate Vela quick-app
- * (club.touchtech.openmemeband.nav) through Mi Fitness's own XMS interconnect helpers.
- *
- * Verified against Mi Fitness 3.60.0i: both NotifySyncService and WearableXmsService live in
- * com.xiaomi.wearable:device, and DeviceModelExtKt / WearableXmsService keep un-obfuscated names.
- * Only the info-struct class (param 1 of syncPhoneAppStatus) and callback interface (param 4 of
- * sendPhoneMessage / launchApp) are obfuscated, so both are resolved from method signatures.
+ * Forwards Google Maps turn-by-turn notifications to a Vela quick-app (OpenMemeBand Navigate
+ * or custom net.wastu.mifitness.nav) via Mi Fitness's XMS interconnect and optional native
+ * Band 10 2/59 vibration command.
  */
 final class NavigationBridge {
 
-    private static final String TAG = "[MiFitnessEnhanced/Nav] ";
+    private static final String TAG = "MiFitnessEnhanced/Nav";
     private static final String MAPS_PKG = "com.google.android.apps.maps";
-    private static final String NAV_APP = "club.touchtech.openmemeband.nav";
-
-    private static final String XMS_SERVICE_CLASS = "com.xiaomi.xms.wearable.WearableXmsService";
-    private static final String DEVICE_MODEL_EXT_CLASS = "com.xiaomi.xms.wearable.extensions.DeviceModelExtKt";
-    private static final String DEVICE_MODEL_CLASS = "com.xiaomi.fitness.device.manager.export.WearableDeviceModel";
-    private static final String DEVICE_MANAGER_CLASS = "com.xiaomi.fitness.device.manager.export.WearableDeviceManager";
-    private static final String DEVICE_MANAGER_EXT_CLASS = "com.xiaomi.fitness.device.manager.export.DeviceManagerExtKt";
+    private static final String STATE_PREFS = "mifitness_enhanced_nav_state";
+    private static final String KEY_LAUNCHED_SESSION = "launched_session_id";
 
     private static final String EXTRA_CHIP = "android.shortCriticalText";
     private static final String EXTRA_PKG = "param_basic_info_package_name";
     private static final String EXTRA_FP = "param_basic_info_fingerprint";
     private static final String EXTRA_CONTENT = "param_basic_info_content";
+    private static final String EXTRA_PACKET_ID = "param_basic_info_packet_id";
 
     private static final int PACKET_APP_STATUS_REQUEST = 6;
     private static final int PACKET_APP_MESSAGE = 9;
+    private static final int CORE_CALL_TYPE_WEAR_PACKET = 101;
+    private static final long CAP_V3_VIBRATION_PLAY = 0x800L;
     private static final int DOTS = 15;
     private static final int ICON_PX = 96;
     private static final int GRID = 32;
     private static final long MIN_GAP_MS = 1_500L;
+    private static final long ACTIVE_WINDOW_MS = 30_000L;
 
     private static final Pattern LEADING_DISTANCE = Pattern.compile(
             "^\\s*\\d+(?:[.,]\\d+)?\\s*(?:m|km|ft|mi|yd)\\b\\s*[\\u00b7,\\-\\u2013]?",
@@ -77,106 +66,124 @@ final class NavigationBridge {
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
 
     private static ClassLoader classLoader;
-    private static Method syncPhoneAppStatusMethod;
-    private static Method sendPhoneMessageMethod;
-    private static Method launchAppMethod;
-    private static Method getInstalledWatchAppMethod;
-    private static Class<?> appInfoClass;
-    private static Field infoPkgField;
-    private static Field infoFpField;
-    private static Object noopCallback;
-    private static Object kotlinUnit;
+    private static String hostSourceDir;
+    private static XmsLookup xms;
+    private static Object launchCallback;
+    private static Object sendCallback;
+    private static Object coreCallback;
     private static boolean xmsReady;
 
-    // All mutable navigation and interconnect state is only touched on MAIN
+    // Mutable navigation state is touched only on MAIN
     private static Context appContext;
     private static Object cachedModel;
     private static String cachedDid;
+    private static String activeTargetPkg;
     private static byte[] navFingerprint;
     private static boolean queryingApps;
     private static boolean pendingLaunch;
+    private static long lastBandActivityAt;
+    private static Boolean cachedVib259Supported;
 
     private static String navKey;
     private static Step currentStep;
-    private static IconGrid currentIcon;
+    private static IconData currentIcon;
     private static String iconSentKey;
     private static String lastSentCore;
     private static long lastSentAt;
     private static boolean dirty;
     private static boolean sendScheduled;
+    private static String lastVibKey;
+    private static String lastCloseVibKey;
+    private static String pendingVibCue = "";
 
     private static final Runnable SEND_RUNNABLE = NavigationBridge::runScheduledSend;
 
-    static void install(ClassLoader cl) {
+    static void install(ClassLoader cl, String sourceDir) {
         classLoader = cl;
-        if (!resolveXmsMethods(cl)) {
-            return;
-        }
-        Class<?> xmsClass = XposedHelpers.findClassIfExists(XMS_SERVICE_CLASS, cl);
-        Class<?> modelClass = XposedHelpers.findClassIfExists(DEVICE_MODEL_CLASS, cl);
-        if (xmsClass == null || modelClass == null) {
-            XposedBridge.log(TAG + "WearableXmsService or WearableDeviceModel missing, nav bridge disabled");
+        hostSourceDir = sourceDir;
+        xms = XmsLookup.resolve(cl, null, sourceDir);
+        if (xms == null) {
             return;
         }
         try {
-            XposedHelpers.findAndHookMethod(xmsClass, "isServiceConnected", String.class, new XC_MethodHook() {
-                @Override
-                protected void beforeHookedMethod(MethodHookParam param) {
-                    if (NAV_APP.equals(param.args[0])) {
-                        param.setResult(Boolean.TRUE);
-                    }
-                }
-            });
+            launchCallback = makeXmsCallback(cl, "launchApp");
+            sendCallback = makeXmsCallback(cl, "sendPhoneMessage");
+            coreCallback = makeCoreCallback(cl);
 
-            XposedHelpers.findAndHookMethod(xmsClass, "handlePacket", modelClass, android.content.Intent.class, int.class,
-                    new XC_MethodHook() {
-                        @Override
-                        protected void beforeHookedMethod(MethodHookParam param) {
-                            try {
-                                android.content.Intent intent = (android.content.Intent) param.args[1];
-                                if (intent == null) {
-                                    return;
-                                }
-                                int type = (int) param.args[2];
-                                if (type != PACKET_APP_STATUS_REQUEST && type != PACKET_APP_MESSAGE) {
-                                    return;
-                                }
-                                String pkg = intent.getStringExtra(EXTRA_PKG);
-                                if (!NAV_APP.equals(pkg)) {
-                                    return;
-                                }
-                                Object model = param.args[0];
-                                byte[] fp = type == PACKET_APP_STATUS_REQUEST ? intent.getByteArrayExtra(EXTRA_FP) : null;
-                                byte[] content = type == PACKET_APP_MESSAGE ? intent.getByteArrayExtra(EXTRA_CONTENT) : null;
-                                if (type == PACKET_APP_MESSAGE) {
-                                    // Do not hand OpenMemeBand payloads to AmapConnectProvider or an unbonded binder
-                                    param.setResult(null);
-                                }
-                                MAIN.post(() -> {
-                                    rememberModel(model);
-                                    if (fp != null && fp.length > 0) {
-                                        navFingerprint = fp.clone();
-                                    }
-                                    if (type == PACKET_APP_STATUS_REQUEST) {
-                                        XposedBridge.log(TAG + "Band asked status for Navigate (fp=" + (fp != null ? fp.length : 0) + "b)");
-                                    } else {
-                                        onBandMessage(content);
-                                    }
-                                });
-                            } catch (Throwable t) {
-                                XposedBridge.log(TAG + "handlePacket hook failed: " + t);
-                            }
+            XposedCtx.hookMethod(xms.xmsServiceClass, "isServiceConnected",
+                    new Class<?>[]{String.class}, chain -> {
+                        String pkg = (String) chain.getArg(0);
+                        if (targetPkg().equals(pkg)) {
+                            return Boolean.TRUE;
                         }
+                        return chain.proceed();
                     });
+
+            // Log incoming XMS start commands for packet 6/9 to diagnose silent 20/6 gaps
+            XposedCtx.hookMethod(xms.xmsServiceClass, "onStartCommand",
+                    new Class<?>[]{Intent.class, int.class, int.class}, chain -> {
+                        try {
+                            Intent intent = (Intent) chain.getArg(0);
+                            if (intent != null) {
+                                int pktId = intent.getIntExtra(EXTRA_PACKET_ID, -1);
+                                String pkg = intent.getStringExtra(EXTRA_PKG);
+                                if (pktId == PACKET_APP_STATUS_REQUEST || pktId == PACKET_APP_MESSAGE || targetPkg().equals(pkg)) {
+                                    boolean hasModel = XmsLookup.resolveDeviceModel(cl) != null;
+                                    XposedCtx.log(TAG, "onStartCommand pkt=" + pktId + " pkg=" + pkg + " model=" + hasModel);
+                                }
+                            }
+                        } catch (Throwable ignored) {
+                        }
+                        return chain.proceed();
+                    });
+
+            XposedCtx.hookMethod(xms.xmsServiceClass, "handlePacket",
+                    new Class<?>[]{xms.deviceModelClass, Intent.class, int.class}, chain -> {
+                        try {
+                            Intent intent = (Intent) chain.getArg(1);
+                            if (intent != null) {
+                                int type = (int) chain.getArg(2);
+                                String pkg = intent.getStringExtra(EXTRA_PKG);
+                                String target = targetPkg();
+                                if ((type == PACKET_APP_STATUS_REQUEST || type == PACKET_APP_MESSAGE) && target.equals(pkg)) {
+                                    Object model = chain.getArg(0);
+                                    byte[] fp = type == PACKET_APP_STATUS_REQUEST ? intent.getByteArrayExtra(EXTRA_FP) : null;
+                                    byte[] content = type == PACKET_APP_MESSAGE ? intent.getByteArrayExtra(EXTRA_CONTENT) : null;
+                                    MAIN.post(() -> {
+                                        rememberModel(model);
+                                        syncTargetPkg(target);
+                                        lastBandActivityAt = System.currentTimeMillis();
+                                        if (fp != null && fp.length > 0) {
+                                            navFingerprint = fp.clone();
+                                        }
+                                        if (type == PACKET_APP_STATUS_REQUEST) {
+                                            XposedCtx.log(TAG, "Band asked status for " + target
+                                                    + " (fp=" + (fp != null ? fp.length : 0) + "b)");
+                                        } else {
+                                            onBandMessage(content);
+                                        }
+                                    });
+                                    if (type == PACKET_APP_MESSAGE) {
+                                        // Do not hand our app payloads to AmapConnectProvider or an unbonded binder
+                                        return null;
+                                    }
+                                }
+                            }
+                        } catch (Throwable t) {
+                            XposedCtx.logErr(TAG, "handlePacket hook failed", t);
+                        }
+                        return chain.proceed();
+                    });
+
             xmsReady = true;
-            XposedBridge.log(TAG + "Hooked " + XMS_SERVICE_CLASS + " for " + NAV_APP);
+            XposedCtx.log(TAG, "Hooked " + xms.xmsServiceClass.getName() + " for " + targetPkg());
         } catch (Throwable t) {
-            XposedBridge.log(TAG + "Error hooking " + XMS_SERVICE_CLASS + ": " + t);
+            XposedCtx.logErr(TAG, "Error hooking WearableXmsService", t);
         }
     }
 
     static boolean isNavigationNotification(StatusBarNotification sbn) {
-        if (!xmsReady || sbn == null || !MAPS_PKG.equals(sbn.getPackageName())) {
+        if (!xmsReady || !HookEntry.CONFIG.enabled || sbn == null || !MAPS_PKG.equals(sbn.getPackageName())) {
             return false;
         }
         Notification n = sbn.getNotification();
@@ -197,28 +204,42 @@ final class NavigationBridge {
         }
         Context ctx = listener.getApplicationContext();
         Step parsed = parseStep(n.extras);
-        IconGrid ic = renderIcon(ctx, n);
+        IconData ic = renderIcon(ctx, n);
         String key = sbn.getKey();
         MAIN.post(() -> {
             appContext = ctx;
+            if (!HookEntry.CONFIG.enabled) {
+                return;
+            }
+            syncTargetPkg(targetPkg());
             if (ic != null) {
                 currentIcon = ic;
             }
-            String iconKey = ic != null ? ic.key : (currentIcon != null ? currentIcon.key : null);
-            Step next = parsed.withIconKey(iconKey);
+            IconData useIcon = ic != null ? ic : currentIcon;
+            String iconKey = useIcon != null ? useIcon.key : null;
+            int[] iconPixels = useIcon != null ? useIcon.pixels : null;
+            int iconSize = useIcon != null ? useIcon.size : 0;
+            IconClassifier.Maneuver maneuver = IconClassifier.classify(
+                    parsed.instruction, iconPixels, iconSize, iconSize, parsed.remainingMeters);
+            Step next = parsed.withIconAndManeuver(iconKey, maneuver);
+
             boolean starting = navKey == null;
             navKey = key;
-            if (!starting && next.equals(currentStep)) {
-                return;
-            }
-            currentStep = next;
             if (starting) {
                 iconSentKey = null;
                 lastSentCore = null;
-                pendingLaunch = true;
-                XposedBridge.log(TAG + "Navigation started");
+                lastVibKey = null;
+                lastCloseVibKey = null;
+                pendingVibCue = "";
+                pendingLaunch = shouldAutoLaunch(key);
+                XposedCtx.log(TAG, "Navigation started (autoLaunch=" + pendingLaunch
+                        + ", target=" + activeTargetPkg + ", rem=" + next.remainingMeters + "m)");
                 ensureReadyAndLaunch();
+            } else if (next.equals(currentStep)) {
+                return;
             }
+            currentStep = next;
+            maybeTriggerVibration(next);
             scheduleSend();
         });
     }
@@ -232,12 +253,16 @@ final class NavigationBridge {
             if (navKey == null || !navKey.equals(key)) {
                 return;
             }
-            XposedBridge.log(TAG + "Navigation ended");
+            XposedCtx.log(TAG, "Navigation ended");
+            clearLaunchedSession();
             navKey = null;
             currentStep = null;
             currentIcon = null;
             iconSentKey = null;
             lastSentCore = null;
+            lastVibKey = null;
+            lastCloseVibKey = null;
+            pendingVibCue = "";
             pendingLaunch = false;
             dirty = false;
             if (sendScheduled) {
@@ -246,6 +271,97 @@ final class NavigationBridge {
             }
             sendJson("{\"t\":\"end\"}");
         });
+    }
+
+    private static boolean shouldAutoLaunch(String sessionId) {
+        if (!HookEntry.CONFIG.autoOpen) {
+            return false;
+        }
+        if (System.currentTimeMillis() - lastBandActivityAt < ACTIVE_WINDOW_MS) {
+            XposedCtx.log(TAG, "Band app active in last 30s, skipping 20/4 launch");
+            return false;
+        }
+        if (sessionId != null && sessionId.equals(readLaunchedSession())) {
+            XposedCtx.log(TAG, "Session already launched before restart, skipping 20/4 launch");
+            return false;
+        }
+        return true;
+    }
+
+    private static void maybeTriggerVibration(Step s) {
+        String mode = HookEntry.CONFIG.vibMode;
+        if (NavConfig.VIB_OFF.equals(mode) || s.maneuver == IconClassifier.Maneuver.UNKNOWN) {
+            return;
+        }
+        String dkey = IconClassifier.dedupKey(s.maneuver, s.instruction);
+        boolean fire = false;
+        if (!dkey.equals(lastVibKey)) {
+            lastVibKey = dkey;
+            lastCloseVibKey = null;
+            fire = true;
+        } else if (IconClassifier.isCloseDistance(s.distance, HookEntry.CONFIG.closeMeters)
+                && !dkey.equals(lastCloseVibKey)) {
+            lastCloseVibKey = dkey;
+            fire = true;
+        }
+        if (!fire) {
+            return;
+        }
+        if (NavConfig.VIB_BAND_259.equals(mode) && sendNativeVibration(s.maneuver)) {
+            pendingVibCue = "";
+            return;
+        }
+        // Fallback for custom .rpk or when native 2/59 is unavailable
+        pendingVibCue = s.maneuver.cueCode;
+    }
+
+    private static boolean sendNativeVibration(IconClassifier.Maneuver m) {
+        if (xms == null || !xms.hasCoreClient() || cachedDid == null || cachedDid.isEmpty()) {
+            return false;
+        }
+        if (!isVib259Supported(cachedDid)) {
+            return false;
+        }
+        try {
+            byte[] packet = ProtoWriter.vibrationPlay(IconClassifier.patternFor(m));
+            int rc = (int) xms.coreCallMethod.invoke(
+                    xms.coreClientInstance,
+                    CORE_CALL_TYPE_WEAR_PACKET,
+                    cachedDid,
+                    packet,
+                    Boolean.FALSE,
+                    coreCallback,
+                    5_000);
+            XposedCtx.log(TAG, "Sent 2/59 " + m.name() + " rc=" + rc);
+            return rc >= 0;
+        } catch (Throwable t) {
+            XposedCtx.logErr(TAG, "Native 2/59 call failed", t);
+            return false;
+        }
+    }
+
+    private static boolean isVib259Supported(String did) {
+        if (cachedVib259Supported != null) {
+            return cachedVib259Supported;
+        }
+        if (xms.coreCapsV3Method == null) {
+            cachedVib259Supported = Boolean.TRUE;
+            return true;
+        }
+        try {
+            Object res = xms.coreCapsV3Method.invoke(xms.coreClientInstance, did);
+            if (res instanceof Long) {
+                long caps = (Long) res;
+                boolean ok = (caps & CAP_V3_VIBRATION_PLAY) != 0L;
+                cachedVib259Supported = ok;
+                XposedCtx.log(TAG, "Band capsV3=0x" + Long.toHexString(caps) + " vib259=" + ok);
+                return ok;
+            }
+        } catch (Throwable t) {
+            XposedCtx.logErr(TAG, "getDeviceCapabilitiesV3 failed", t);
+        }
+        cachedVib259Supported = Boolean.FALSE;
+        return false;
     }
 
     private static void onBandMessage(byte[] content) {
@@ -277,7 +393,7 @@ final class NavigationBridge {
     private static void ensureReadyAndLaunch() {
         Object model = resolveModel();
         if (model == null) {
-            XposedBridge.log(TAG + "No connected device model yet");
+            XposedCtx.log(TAG, "No connected device model yet");
             return;
         }
         if (navFingerprint == null) {
@@ -287,15 +403,16 @@ final class NavigationBridge {
         announceOnline(model, navFingerprint);
         if (pendingLaunch && navKey != null) {
             pendingLaunch = false;
-            launchNavApp(model, navFingerprint);
+            launchNavApp(model, navFingerprint, navKey);
         }
     }
 
     private static void queryInstalledApps(Object model) {
-        if (queryingApps || getInstalledWatchAppMethod == null || kotlinUnit == null) {
+        if (queryingApps || xms.getInstalledWatchApp == null || xms.kotlinUnit == null) {
             return;
         }
-        Class<?> fn2 = getInstalledWatchAppMethod.getParameterTypes()[1];
+        String target = targetPkg();
+        Class<?> fn2 = xms.getInstalledWatchApp.getParameterTypes()[1];
         queryingApps = true;
         try {
             Object cb = Proxy.newProxyInstance(classLoader, new Class<?>[]{fn2}, (proxy, method, args) -> {
@@ -306,41 +423,39 @@ final class NavigationBridge {
                 if ("invoke".equals(name)) {
                     Object listObj = args != null && args.length > 0 ? args[0] : null;
                     Object codeObj = args != null && args.length > 1 ? args[1] : null;
-                    MAIN.post(() -> onAppListResult(listObj, codeObj));
-                    return kotlinUnit;
+                    MAIN.post(() -> onAppListResult(target, listObj, codeObj));
+                    return xms.kotlinUnit;
                 }
                 return null;
             });
-            getInstalledWatchAppMethod.invoke(null, model, cb);
+            xms.getInstalledWatchApp.invoke(null, model, cb);
         } catch (Throwable t) {
             queryingApps = false;
-            XposedBridge.log(TAG + "getInstalledWatchApp failed: " + t);
+            XposedCtx.logErr(TAG, "getInstalledWatchApp failed", t);
         }
     }
 
-    private static void onAppListResult(Object listObj, Object codeObj) {
+    private static void onAppListResult(String target, Object listObj, Object codeObj) {
         queryingApps = false;
         if (!(listObj instanceof List)) {
-            XposedBridge.log(TAG + "getInstalledWatchApp returned no list (code=" + codeObj + ")");
+            XposedCtx.log(TAG, "getInstalledWatchApp returned no list (code=" + codeObj + ")");
             return;
         }
         for (Object item : (List<?>) listObj) {
-            if (item == null) {
-                continue;
-            }
+            if (item == null) continue;
             try {
-                Object pkg = XposedHelpers.callMethod(item, "getPackageName");
-                if (NAV_APP.equals(pkg)) {
-                    Object fp = XposedHelpers.callMethod(item, "getFingerprint");
+                Object pkg = item.getClass().getMethod("getPackageName").invoke(item);
+                if (target.equals(pkg)) {
+                    Object fp = item.getClass().getMethod("getFingerprint").invoke(item);
                     if (fp instanceof byte[] && ((byte[]) fp).length > 0) {
                         navFingerprint = ((byte[]) fp).clone();
-                        XposedBridge.log(TAG + "Found Navigate on band (fp=" + navFingerprint.length + "b)");
+                        XposedCtx.log(TAG, "Found " + target + " on band (fp=" + navFingerprint.length + "b)");
                         Object model = resolveModel();
                         if (model != null) {
                             announceOnline(model, navFingerprint);
                             if (pendingLaunch && navKey != null) {
                                 pendingLaunch = false;
-                                launchNavApp(model, navFingerprint);
+                                launchNavApp(model, navFingerprint, navKey);
                             }
                             if (navKey != null && currentStep != null) {
                                 resetSendCache();
@@ -352,37 +467,33 @@ final class NavigationBridge {
                     }
                 }
             } catch (Throwable t) {
-                XposedBridge.log(TAG + "Error reading WatchAppItemEntity: " + t);
+                XposedCtx.logErr(TAG, "Error reading WatchAppItemEntity", t);
             }
         }
-        XposedBridge.log(TAG + NAV_APP + " not found in band app list (code=" + codeObj + ")");
+        XposedCtx.log(TAG, target + " not found in band app list (code=" + codeObj + ")");
     }
 
     private static void announceOnline(Object model, byte[] fp) {
-        if (syncPhoneAppStatusMethod == null || appInfoClass == null || infoPkgField == null) {
-            return;
-        }
         try {
-            Object info = appInfoClass.getDeclaredConstructor().newInstance();
-            infoPkgField.set(info, NAV_APP);
-            if (infoFpField != null && fp != null) {
-                infoFpField.set(info, fp);
+            Object info = xms.appInfoClass.getDeclaredConstructor().newInstance();
+            xms.infoPkgField.set(info, targetPkg());
+            if (xms.infoFpField != null && fp != null) {
+                xms.infoFpField.set(info, fp);
             }
-            syncPhoneAppStatusMethod.invoke(null, model, info, Boolean.TRUE);
+            xms.syncPhoneAppStatus.invoke(null, model, info, Boolean.TRUE);
         } catch (Throwable t) {
-            XposedBridge.log(TAG + "syncPhoneAppStatus failed: " + t);
+            XposedCtx.logErr(TAG, "syncPhoneAppStatus failed", t);
         }
     }
 
-    private static void launchNavApp(Object model, byte[] fp) {
-        if (launchAppMethod == null || noopCallback == null) {
-            return;
-        }
+    private static void launchNavApp(Object model, byte[] fp, String sessionId) {
+        String target = targetPkg();
         try {
-            launchAppMethod.invoke(null, model, NAV_APP, NAV_APP, fp, noopCallback);
-            XposedBridge.log(TAG + "Launched " + NAV_APP);
+            xms.launchApp.invoke(null, model, target, target, fp, launchCallback);
+            saveLaunchedSession(sessionId);
+            XposedCtx.log(TAG, "Launched " + target);
         } catch (Throwable t) {
-            XposedBridge.log(TAG + "launchApp failed: " + t);
+            XposedCtx.logErr(TAG, "launchApp failed", t);
         }
     }
 
@@ -418,7 +529,7 @@ final class NavigationBridge {
                     .put("h24", h24);
             sendJson(msg.toString());
         } catch (Throwable t) {
-            XposedBridge.log(TAG + "sendClock failed: " + t);
+            XposedCtx.logErr(TAG, "sendClock failed", t);
         }
     }
 
@@ -429,6 +540,7 @@ final class NavigationBridge {
             return;
         }
         try {
+            boolean custom = NavConfig.PKG_CUSTOM_NAV.equals(targetPkg());
             JSONObject msg = new JSONObject()
                     .put("t", "nav")
                     .put("d", s.distance)
@@ -439,14 +551,31 @@ final class NavigationBridge {
             if (s.traffic != null) {
                 msg.put("tc", new JSONArray(s.traffic));
             }
+            if (custom) {
+                msg.put("m", s.maneuver.cueCode);
+                if (s.remainingMeters >= 0) {
+                    msg.put("rm", s.remainingMeters);
+                }
+                msg.put("cfg", new JSONObject()
+                        .put("accent", HookEntry.CONFIG.accentColor)
+                        .put("largeText", HookEntry.CONFIG.largeText)
+                        .put("showEta", HookEntry.CONFIG.showEta)
+                        .put("showDots", HookEntry.CONFIG.showDots)
+                        .put("showClock", HookEntry.CONFIG.showClock)
+                        .put("closeM", HookEntry.CONFIG.closeMeters));
+            }
             String core = msg.toString();
-            IconGrid ic = currentIcon;
+            IconData ic = currentIcon;
             boolean withIcon = ic != null && ic.key.equals(s.iconKey) && !ic.key.equals(iconSentKey);
-            if (!withIcon && core.equals(lastSentCore)) {
+            boolean withVib = custom && !pendingVibCue.isEmpty();
+            if (!withIcon && !withVib && core.equals(lastSentCore)) {
                 return;
             }
             if (withIcon) {
                 msg.put("g", ic.grid);
+            }
+            if (withVib) {
+                msg.put("v", pendingVibCue);
             }
             if (sendJson(msg.toString())) {
                 lastSentAt = System.currentTimeMillis();
@@ -454,9 +583,12 @@ final class NavigationBridge {
                 if (withIcon) {
                     iconSentKey = ic.key;
                 }
+                if (withVib) {
+                    pendingVibCue = "";
+                }
             }
         } catch (Throwable t) {
-            XposedBridge.log(TAG + "sendNow failed: " + t);
+            XposedCtx.logErr(TAG, "sendNow failed", t);
         }
     }
 
@@ -469,27 +601,36 @@ final class NavigationBridge {
             queryInstalledApps(model);
             return false;
         }
-        if (sendPhoneMessageMethod == null || noopCallback == null) {
-            return false;
-        }
         try {
             byte[] payload = json.getBytes(StandardCharsets.UTF_8);
-            sendPhoneMessageMethod.invoke(null, model, NAV_APP, navFingerprint, payload, noopCallback);
+            xms.sendPhoneMessage.invoke(null, model, targetPkg(), navFingerprint, payload, sendCallback);
             return true;
         } catch (Throwable t) {
-            XposedBridge.log(TAG + "sendPhoneMessage failed: " + t);
+            XposedCtx.logErr(TAG, "sendPhoneMessage failed", t);
             return false;
         }
     }
 
-    private static void rememberModel(Object model) {
-        if (model == null) {
-            return;
+    private static void syncTargetPkg(String target) {
+        if (!target.equals(activeTargetPkg)) {
+            activeTargetPkg = target;
+            navFingerprint = null;
+            lastBandActivityAt = 0L;
+            resetSendCache();
         }
+    }
+
+    private static String targetPkg() {
+        return HookEntry.CONFIG.bandAppPkg;
+    }
+
+    private static void rememberModel(Object model) {
+        if (model == null) return;
         String did = didOf(model);
         if (did != null && !did.equals(cachedDid)) {
             cachedDid = did;
             navFingerprint = null;
+            cachedVib259Supported = null;
             resetSendCache();
         }
         cachedModel = model;
@@ -499,103 +640,71 @@ final class NavigationBridge {
         if (cachedModel != null) {
             return cachedModel;
         }
-        try {
-            Class<?> mgrClass = classLoader.loadClass(DEVICE_MANAGER_CLASS);
-            Class<?> extClass = classLoader.loadClass(DEVICE_MANAGER_EXT_CLASS);
-            Object companion = XposedHelpers.getStaticObjectField(mgrClass, "Companion");
-            Object mgr = XposedHelpers.callStaticMethod(extClass, "getInstance", companion);
-            for (String m : new String[]{"getCurrentDeviceModel", "getDeviceModels", "getDeviceList", "getLocalDeviceModels"}) {
-                try {
-                    Object r = XposedHelpers.callMethod(mgr, m);
-                    if (r instanceof List) {
-                        for (Object item : (List<?>) r) {
-                            if (item != null) {
-                                rememberModel(item);
-                                return item;
-                            }
-                        }
-                    } else if (r != null) {
-                        rememberModel(r);
-                        return r;
-                    }
-                } catch (Throwable ignored) {
-                }
-            }
-        } catch (Throwable t) {
-            XposedBridge.log(TAG + "resolveModel failed: " + t);
+        Object model = XmsLookup.resolveDeviceModel(classLoader);
+        if (model != null) {
+            rememberModel(model);
         }
-        return null;
+        return model;
     }
 
     private static String didOf(Object model) {
         try {
-            Object did = XposedHelpers.callMethod(model, "getDid");
+            Object did = model.getClass().getMethod("getDid").invoke(model);
             return did instanceof String ? (String) did : null;
         } catch (Throwable ignored) {
             return null;
         }
     }
 
-    private static boolean resolveXmsMethods(ClassLoader cl) {
-        Class<?> dme = XposedHelpers.findClassIfExists(DEVICE_MODEL_EXT_CLASS, cl);
-        if (dme == null) {
-            XposedBridge.log(TAG + DEVICE_MODEL_EXT_CLASS + " not found, nav bridge disabled");
-            return false;
-        }
-        for (Method m : dme.getDeclaredMethods()) {
-            String name = m.getName();
-            int count = m.getParameterTypes().length;
-            if ("syncPhoneAppStatus".equals(name) && count == 3) {
-                syncPhoneAppStatusMethod = m;
-                appInfoClass = m.getParameterTypes()[1];
-            } else if ("sendPhoneMessage".equals(name) && count == 5) {
-                sendPhoneMessageMethod = m;
-            } else if ("launchApp".equals(name) && count == 5) {
-                launchAppMethod = m;
-            } else if ("getInstalledWatchApp".equals(name) && count == 2) {
-                getInstalledWatchAppMethod = m;
+    private static SharedPreferences statePrefs() {
+        return appContext != null ? appContext.getSharedPreferences(STATE_PREFS, Context.MODE_PRIVATE) : null;
+    }
+
+    private static String readLaunchedSession() {
+        SharedPreferences sp = statePrefs();
+        return sp != null ? sp.getString(KEY_LAUNCHED_SESSION, null) : null;
+    }
+
+    private static void saveLaunchedSession(String id) {
+        SharedPreferences sp = statePrefs();
+        if (sp != null) sp.edit().putString(KEY_LAUNCHED_SESSION, id).apply();
+    }
+
+    private static void clearLaunchedSession() {
+        SharedPreferences sp = statePrefs();
+        if (sp != null) sp.edit().remove(KEY_LAUNCHED_SESSION).apply();
+    }
+
+    private static Object makeXmsCallback(ClassLoader cl, String label) {
+        return Proxy.newProxyInstance(cl, new Class<?>[]{xms.callbackClass}, (proxy, method, args) -> {
+            String name = method.getName();
+            if ("toString".equals(name)) return "NavXmsCb(" + label + ")";
+            if ("hashCode".equals(name)) return System.identityHashCode(proxy);
+            if ("equals".equals(name)) return proxy == args[0];
+            if ("onError".equals(name)) {
+                Object code = args != null && args.length > 0 ? args[0] : "?";
+                XposedCtx.log(TAG, label + " onError code=" + code);
+            } else if ("onResult".equals(name) && "launchApp".equals(label)) {
+                Object res = args != null && args.length > 0 ? args[0] : "null";
+                XposedCtx.log(TAG, "launchApp onResult=" + res);
             }
-        }
-        if (syncPhoneAppStatusMethod == null || sendPhoneMessageMethod == null || launchAppMethod == null || appInfoClass == null) {
-            XposedBridge.log(TAG + "Required DeviceModelExtKt methods missing, nav bridge disabled");
-            return false;
-        }
-        for (Field f : appInfoClass.getDeclaredFields()) {
-            if (Modifier.isStatic(f.getModifiers())) {
-                continue;
+            return null;
+        });
+    }
+
+    private static Object makeCoreCallback(ClassLoader cl) {
+        if (xms.coreCallbackClass == null) return null;
+        return Proxy.newProxyInstance(cl, new Class<?>[]{xms.coreCallbackClass}, (proxy, method, args) -> {
+            String name = method.getName();
+            if ("toString".equals(name)) return "NavCoreCb";
+            if ("hashCode".equals(name)) return System.identityHashCode(proxy);
+            if ("equals".equals(name)) return proxy == args[0];
+            if ("asBinder".equals(name)) return null;
+            if ("onCallback".equals(name) && args != null && args.length > 0 && args[0] != null) {
+                XposedCtx.log(TAG, "2/59 onCallback=" + args[0]);
             }
-            f.setAccessible(true);
-            if (infoPkgField == null && f.getType() == String.class) {
-                infoPkgField = f;
-            } else if (infoFpField == null && f.getType() == byte[].class) {
-                infoFpField = f;
-            }
-        }
-        if (infoPkgField == null) {
-            XposedBridge.log(TAG + "Could not locate package field on " + appInfoClass.getName());
-            return false;
-        }
-        try {
-            Class<?> cbClass = sendPhoneMessageMethod.getParameterTypes()[4];
-            noopCallback = Proxy.newProxyInstance(cl, new Class<?>[]{cbClass}, (proxy, method, args) -> {
-                String name = method.getName();
-                if ("toString".equals(name)) return "NavXmsCallback";
-                if ("hashCode".equals(name)) return System.identityHashCode(proxy);
-                if ("equals".equals(name)) return proxy == args[0];
-                if ("onError".equals(name) && args != null && args.length > 0) {
-                    XposedBridge.log(TAG + "XMS call error code=" + args[0]);
-                }
-                return null;
-            });
-            Class<?> unitClass = XposedHelpers.findClassIfExists("kotlin.Unit", cl);
-            if (unitClass != null) {
-                kotlinUnit = XposedHelpers.getStaticObjectField(unitClass, "INSTANCE");
-            }
-        } catch (Throwable t) {
-            XposedBridge.log(TAG + "Failed creating XMS proxies: " + t);
-            return false;
-        }
-        return true;
+            return null;
+        });
     }
 
     static Step parseStep(Bundle e) {
@@ -609,7 +718,7 @@ final class NavigationBridge {
         String instruction;
         List<String> eta = new ArrayList<>();
         if (text.isEmpty()) {
-            // Android 16+/17 ProgressStyle live-update layout
+            // Android 16+/17 ProgressStyle live-update layout (chip, inline lead distance, or title-only)
             String[] lead = splitLeadingDistance(title);
             distance = !chip.isEmpty() ? chip : lead[0];
             instruction = chip.isEmpty() && !lead[0].isEmpty() ? lead[1] : title;
@@ -628,9 +737,11 @@ final class NavigationBridge {
             }
         }
         int max = e.getInt(Notification.EXTRA_PROGRESS_MAX, 0);
-        int progress = max > 0 ? Math.max(0, Math.min(100, e.getInt(Notification.EXTRA_PROGRESS, 0) * 100 / max)) : -1;
+        int raw = e.getInt(Notification.EXTRA_PROGRESS, 0);
+        int progress = max > 0 ? Math.max(0, Math.min(100, raw * 100 / max)) : -1;
+        int remainingMeters = max > 0 ? Math.max(0, max - raw) : -1;
         List<String> traffic = parseTraffic(e);
-        return new Step(distance, instruction, eta, progress, null, traffic);
+        return new Step(distance, instruction, eta, progress, remainingMeters, null, IconClassifier.Maneuver.UNKNOWN, traffic);
     }
 
     static String[] splitLeadingDistance(String s) {
@@ -658,9 +769,7 @@ final class NavigationBridge {
         }
         List<int[]> segs = new ArrayList<>();
         for (Object item : (List<?>) raw) {
-            if (!(item instanceof Bundle)) {
-                continue;
-            }
+            if (!(item instanceof Bundle)) continue;
             Bundle b = (Bundle) item;
             Integer len = findInt(b, "length");
             Integer color = findInt(b, "color");
@@ -672,9 +781,7 @@ final class NavigationBridge {
     }
 
     static List<String> trafficDots(List<int[]> segs) {
-        if (segs.size() < 2) {
-            return null;
-        }
+        if (segs.size() < 2) return null;
         Map<Integer, Long> totals = new HashMap<>();
         long totalLen = 0;
         for (int[] seg : segs) {
@@ -682,9 +789,7 @@ final class NavigationBridge {
             Long prev = totals.get(seg[1]);
             totals.put(seg[1], (prev != null ? prev : 0L) + seg[0]);
         }
-        if (totals.size() <= 1 || totalLen <= 0) {
-            return null;
-        }
+        if (totals.size() <= 1 || totalLen <= 0) return null;
         int usualColor = segs.get(0)[1];
         long best = -1;
         for (Map.Entry<Integer, Long> entry : totals.entrySet()) {
@@ -731,16 +836,12 @@ final class NavigationBridge {
         return sb.toString();
     }
 
-    private static IconGrid renderIcon(Context ctx, Notification n) {
+    private static IconData renderIcon(Context ctx, Notification n) {
         try {
             Icon largeIcon = n.getLargeIcon();
-            if (largeIcon == null) {
-                return null;
-            }
+            if (largeIcon == null) return null;
             Drawable drawable = largeIcon.loadDrawable(ctx);
-            if (drawable == null) {
-                return null;
-            }
+            if (drawable == null) return null;
             Bitmap bmp = Bitmap.createBitmap(ICON_PX, ICON_PX, Bitmap.Config.ARGB_8888);
             drawable.setBounds(0, 0, ICON_PX, ICON_PX);
             drawable.draw(new Canvas(bmp));
@@ -748,9 +849,9 @@ final class NavigationBridge {
             bmp.getPixels(px, 0, ICON_PX, 0, 0, ICON_PX, ICON_PX);
             bmp.recycle();
             String grid = encodeAlphaGrid(px, ICON_PX);
-            return new IconGrid(Integer.toHexString(grid.hashCode()), grid);
+            return new IconData(Integer.toHexString(grid.hashCode()), grid, px, ICON_PX);
         } catch (Throwable t) {
-            XposedBridge.log(TAG + "renderIcon failed: " + t);
+            XposedCtx.logErr(TAG, "renderIcon failed", t);
             return null;
         }
     }
@@ -760,9 +861,7 @@ final class NavigationBridge {
         for (String k : b.keySet()) {
             if (k.toLowerCase(Locale.ROOT).contains(keyPart)) {
                 Object v = b.get(k);
-                if (v instanceof Integer) {
-                    return (Integer) v;
-                }
+                if (v instanceof Integer) return (Integer) v;
             }
         }
         return null;
@@ -774,30 +873,30 @@ final class NavigationBridge {
     }
 
     private static String[] splitNonEmpty(String s, char sep) {
-        if (s.isEmpty()) {
-            return new String[0];
-        }
+        if (s.isEmpty()) return new String[0];
         List<String> out = new ArrayList<>();
         int start = 0;
         for (int i = 0; i <= s.length(); i++) {
             if (i == s.length() || s.charAt(i) == sep) {
                 String part = s.substring(start, i).trim();
-                if (!part.isEmpty()) {
-                    out.add(part);
-                }
+                if (!part.isEmpty()) out.add(part);
                 start = i + 1;
             }
         }
         return out.toArray(new String[0]);
     }
 
-    private static final class IconGrid {
+    private static final class IconData {
         final String key;
         final String grid;
+        final int[] pixels;
+        final int size;
 
-        IconGrid(String key, String grid) {
+        IconData(String key, String grid, int[] pixels, int size) {
             this.key = key;
             this.grid = grid;
+            this.pixels = pixels;
+            this.size = size;
         }
     }
 
@@ -806,38 +905,45 @@ final class NavigationBridge {
         final String instruction;
         final List<String> eta;
         final int progress;
+        final int remainingMeters;
         final String iconKey;
+        final IconClassifier.Maneuver maneuver;
         final List<String> traffic;
 
-        Step(String distance, String instruction, List<String> eta, int progress, String iconKey, List<String> traffic) {
+        Step(String distance, String instruction, List<String> eta, int progress, int remainingMeters,
+             String iconKey, IconClassifier.Maneuver maneuver, List<String> traffic) {
             this.distance = distance;
             this.instruction = instruction;
             this.eta = eta;
             this.progress = progress;
+            this.remainingMeters = remainingMeters;
             this.iconKey = iconKey;
+            this.maneuver = maneuver;
             this.traffic = traffic;
         }
 
-        Step withIconKey(String key) {
-            return new Step(distance, instruction, eta, progress, key, traffic);
+        Step withIconAndManeuver(String nextIconKey, IconClassifier.Maneuver nextManeuver) {
+            return new Step(distance, instruction, eta, progress, remainingMeters, nextIconKey, nextManeuver, traffic);
         }
 
         @Override
         public boolean equals(Object o) {
             if (this == o) return true;
             if (!(o instanceof Step)) return false;
-            Step s = (Step) o;
-            return progress == s.progress
-                    && Objects.equals(distance, s.distance)
-                    && Objects.equals(instruction, s.instruction)
-                    && Objects.equals(eta, s.eta)
-                    && Objects.equals(iconKey, s.iconKey)
-                    && Objects.equals(traffic, s.traffic);
+            Step other = (Step) o;
+            return progress == other.progress
+                    && remainingMeters == other.remainingMeters
+                    && Objects.equals(distance, other.distance)
+                    && Objects.equals(instruction, other.instruction)
+                    && Objects.equals(eta, other.eta)
+                    && Objects.equals(iconKey, other.iconKey)
+                    && maneuver == other.maneuver
+                    && Objects.equals(traffic, other.traffic);
         }
 
         @Override
         public int hashCode() {
-            return Objects.hash(distance, instruction, eta, progress, iconKey, traffic);
+            return Objects.hash(distance, instruction, eta, progress, remainingMeters, iconKey, maneuver, traffic);
         }
     }
 }

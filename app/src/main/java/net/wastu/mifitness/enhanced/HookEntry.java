@@ -1,26 +1,55 @@
 package net.wastu.mifitness.enhanced;
 
-import de.robv.android.xposed.IXposedHookLoadPackage;
-import de.robv.android.xposed.XposedBridge;
-import de.robv.android.xposed.callbacks.XC_LoadPackage;
+import android.content.SharedPreferences;
 
-public class HookEntry implements IXposedHookLoadPackage {
+import androidx.annotation.NonNull;
 
-    private static final String TAG = "[MiFitnessEnhanced] ";
+import io.github.libxposed.api.XposedModule;
+
+public class HookEntry extends XposedModule {
+
+    private static final String TAG = "MiFitnessEnhanced";
     private static final String TARGET_PKG = "com.xiaomi.wearable";
 
+    static final NavConfig CONFIG = new NavConfig();
+    private SharedPreferences remotePrefs;
+    private SharedPreferences.OnSharedPreferenceChangeListener prefsListener;
+
     @Override
-    public void handleLoadPackage(XC_LoadPackage.LoadPackageParam lpparam) throws Throwable {
-        if (!TARGET_PKG.equals(lpparam.packageName)) {
+    public void onModuleLoaded(@NonNull ModuleLoadedParam param) {
+        XposedCtx.attach(this);
+        XposedCtx.log(TAG, "Loaded in " + param.getProcessName()
+                + " via " + getFrameworkName() + " " + getFrameworkVersion()
+                + " (API " + getApiVersion() + ")");
+    }
+
+    @Override
+    public void onPackageReady(@NonNull PackageReadyParam param) {
+        if (!TARGET_PKG.equals(param.getPackageName())) {
             return;
         }
+        XposedCtx.attach(this);
+        loadRemoteConfig();
+        ClassLoader cl = param.getClassLoader();
+        NoTrackHooks.install(cl);
+        NotificationHooks.install(cl, param.getApplicationInfo().sourceDir);
+    }
 
-        XposedBridge.log(TAG + "Initializing hooks for " + lpparam.packageName + " (process: " + lpparam.processName + ")");
-
-        // Telemetry blocking (formerly mifitness-notrack)
-        NoTrackHooks.install(lpparam.classLoader);
-
-        // Notification listener hooks: Google Clock alarm bridge + silent notification filter
-        NotificationHooks.install(lpparam.classLoader);
+    private void loadRemoteConfig() {
+        if ((getFrameworkProperties() & PROP_CAP_REMOTE) == 0L) {
+            XposedCtx.log(TAG, "Remote preferences unavailable, using defaults");
+            return;
+        }
+        try {
+            remotePrefs = getRemotePreferences(NavConfig.PREFS_GROUP);
+            CONFIG.load(remotePrefs);
+            prefsListener = (sp, key) -> {
+                CONFIG.load(sp);
+                XposedCtx.log(TAG, "Reloaded nav_prefs key=" + key);
+            };
+            remotePrefs.registerOnSharedPreferenceChangeListener(prefsListener);
+        } catch (Throwable t) {
+            XposedCtx.logErr(TAG, "Failed loading remote preferences", t);
+        }
     }
 }

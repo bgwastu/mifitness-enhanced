@@ -4,14 +4,15 @@ plugins {
 
 android {
     namespace 'net.wastu.mifitness.enhanced'
-    compileSdk 34
+    compileSdk 37
+    buildToolsVersion "37.0.0"
 
     defaultConfig {
         applicationId "net.wastu.mifitness.enhanced"
         minSdk 26
-        targetSdk 34
-        versionCode 4
-        versionName "2.2.0"
+        targetSdk 36
+        versionCode 5
+        versionName "3.0.0"
     }
 
     // Release key comes from env vars (CI secrets or local); falls back to the debug key.
@@ -34,12 +35,21 @@ android {
         }
     }
 
+    packaging {
+        resources {
+            merges += "META-INF/xposed/*"
+        }
+    }
+
     compileOptions {
-        sourceCompatibility JavaVersion.VERSION_17
-        targetCompatibility JavaVersion.VERSION_17
+        sourceCompatibility JavaVersion.VERSION_21
+        targetCompatibility JavaVersion.VERSION_21
     }
 }
 
 dependencies {
-    compileOnly 'de.robv.android.xposed:api:82'
+    compileOnly 'androidx.annotation:annotation:1.9.1'
+    compileOnly 'io.github.libxposed:api:102.0.0'
+    implementation 'io.github.libxposed:service:102.0.0'
+    implementation 'org.luckypray:dexkit:2.3.1'
 }
