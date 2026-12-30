@@ -128,6 +128,7 @@ final class NavigationBridge {
     private static boolean routeDirty;
     private static double lastLat, lastLng, lastBrg, lastSpd;
     private static boolean hasLastLoc;
+    private static boolean bandReady;
     private static long activeImgId = -1L;
     private static long activeImgStartedAt;
     private static int activeImgInFlight;
@@ -347,22 +348,24 @@ final class NavigationBridge {
             maybeTriggerVibration(next);
             scheduleSend();
 
-            if (hasLoc) {
-                lastLat = lat;
-                lastLng = lng;
-                if (Double.isFinite(brg) && !(brg == 0.0 && hasLastLoc && spd < 0.5)) {
-                    lastBrg = AnchorMath.normAngle(brg);
-                } else if (!hasLastLoc && currentRoute != null && currentRoute.length >= 4) {
-                    lastBrg = AnchorMath.bearingDeg(currentRoute[0], currentRoute[1], currentRoute[2], currentRoute[3]);
+                if (hasLoc) {
+                    lastLat = lat;
+                    lastLng = lng;
+                    if (Double.isFinite(brg) && !(brg == 0.0 && hasLastLoc && spd < 0.5)) {
+                        lastBrg = AnchorMath.normAngle(brg);
+                    } else if (!hasLastLoc && currentRoute != null && currentRoute.length >= 4) {
+                        lastBrg = AnchorMath.bearingDeg(currentRoute[0], currentRoute[1], currentRoute[2], currentRoute[3]);
+                    }
+                    lastSpd = Double.isFinite(spd) ? Math.max(0.0, spd) : 0.0;
+                    hasLastLoc = true;
+                    if (bandReady) {
+                        if (now - lastPosAt >= POS_MIN_GAP_MS) {
+                            lastPosAt = now;
+                            sendJson(SparseMapProtocol.formatPosJson(lastLat, lastLng, lastBrg, lastSpd));
+                        }
+                        maybePushMap(false, "");
+                    }
                 }
-                lastSpd = Double.isFinite(spd) ? Math.max(0.0, spd) : 0.0;
-                hasLastLoc = true;
-                if (now - lastPosAt >= POS_MIN_GAP_MS) {
-                    lastPosAt = now;
-                    sendJson(SparseMapProtocol.formatPosJson(lastLat, lastLng, lastBrg, lastSpd));
-                }
-                maybePushMap(false, "");
-            }
         });
     }
 
@@ -455,7 +458,9 @@ final class NavigationBridge {
         lastCloseVibKey = null;
         pendingVibCue = "";
         pendingChunks.clear();
+        bandReady = false;
         activeImgId = -1L;
+        activeImgStartedAt = 0L;
         activeImgInFlight = 0;
         MAP_PROTO.resetSession();
         lastTripSignalAt = System.currentTimeMillis();
@@ -494,6 +499,7 @@ final class NavigationBridge {
         pendingLaunch = false;
         currentRoute = null;
         hasLastLoc = false;
+        bandReady = false;
         pendingChunks.clear();
         activeImgId = -1L;
         activeImgStartedAt = 0L;
@@ -604,9 +610,16 @@ final class NavigationBridge {
         }
         if ("hello".equals(type) || "hi".equals(type)) {
             if (activeSessionId == null || currentStep == null) {
+                bandReady = false;
                 sendJson("{\"t\":\"idle\"}");
                 return;
             }
+            bandReady = true;
+            // Discard any stale in-flight map started before the band app opened.
+            activeImgId = -1L;
+            activeImgStartedAt = 0L;
+            activeImgInFlight = 0;
+            pendingChunks.clear();
             sendJson("{\"t\":\"welcome\"}");
             resetSendCache();
             sendClock();
@@ -620,6 +633,7 @@ final class NavigationBridge {
                 sendJson("{\"t\":\"idle\"}");
                 return;
             }
+            bandReady = true;
             resetSendCache();
             sendNow();
         } else if ("mapreq".equals(type)) {
@@ -627,6 +641,7 @@ final class NavigationBridge {
                 sendJson("{\"t\":\"idle\"}");
                 return;
             }
+            bandReady = true;
             if (hasLastLoc && currentRoute != null) {
                 maybePushMap(true, obj.optString("why", "stale"));
             }
@@ -642,7 +657,7 @@ final class NavigationBridge {
     }
 
     private static void maybePushMap(boolean forceReq, String reqWhy) {
-        if (activeSessionId == null || currentRoute == null || !hasLastLoc) return;
+        if (!bandReady || activeSessionId == null || currentRoute == null || !hasLastLoc) return;
         long now = System.currentTimeMillis();
         if (activeImgId != -1L) {
             if (now - activeImgStartedAt > IMG_TIMEOUT_MS) {
@@ -669,15 +684,31 @@ final class NavigationBridge {
         activeImgStartedAt = now;
 
         MAP_EXEC.execute(() -> {
-            byte[] jpg = MAP_RENDERER.render(anchor, routeCopy);
-            List<String> chunks = SparseMapProtocol.buildImageChunks(imgId, jpg, anchor);
-            MAIN.post(() -> {
-                if (activeImgId != imgId) return;
-                activeImgInFlight = 0;
-                pendingChunks.clear();
-                pendingChunks.addAll(chunks);
-                pumpMapChunks();
-            });
+            long t0 = System.currentTimeMillis();
+            try {
+                byte[] jpg = MAP_RENDERER.render(anchor, routeCopy);
+                List<String> chunks = SparseMapProtocol.buildImageChunks(imgId, jpg, anchor);
+                long dt = System.currentTimeMillis() - t0;
+                XposedCtx.log(TAG, "Rendered map id=" + imgId + " why=" + why
+                        + " jpg=" + jpg.length + "b chunks=" + chunks.size() + " in " + dt + "ms");
+                MAIN.post(() -> {
+                    if (activeImgId != imgId) return;
+                    activeImgInFlight = 0;
+                    pendingChunks.clear();
+                    pendingChunks.addAll(chunks);
+                    pumpMapChunks();
+                });
+            } catch (Throwable t) {
+                XposedCtx.logErr(TAG, "Map render failed id=" + imgId, t);
+                MAIN.post(() -> {
+                    if (activeImgId == imgId) {
+                        activeImgId = -1L;
+                        activeImgStartedAt = 0L;
+                        activeImgInFlight = 0;
+                        pendingChunks.clear();
+                    }
+                });
+            }
         });
     }
 
