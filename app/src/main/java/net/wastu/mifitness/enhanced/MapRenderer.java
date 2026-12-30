@@ -29,11 +29,11 @@ final class MapRenderer {
     private static final int WATER_COLOR = Color.parseColor("#0c1a24");
     private static final int GRID_COLOR = Color.parseColor("#161616");
 
-    private static final int ROAD_SERVICE_COLOR = Color.parseColor("#343434");
-    private static final int ROAD_MINOR_COLOR = Color.parseColor("#545454");
-    private static final int ROAD_TERTIARY_COLOR = Color.parseColor("#6e6e6e");
-    private static final int ROAD_SECONDARY_COLOR = Color.parseColor("#8a8a8a");
-    private static final int ROAD_PRIMARY_COLOR = Color.parseColor("#a8a8a8");
+    private static final int ROAD_SERVICE_COLOR = Color.parseColor("#484848");
+    private static final int ROAD_MINOR_COLOR = Color.parseColor("#686868");
+    private static final int ROAD_TERTIARY_COLOR = Color.parseColor("#828282");
+    private static final int ROAD_SECONDARY_COLOR = Color.parseColor("#9c9c9c");
+    private static final int ROAD_PRIMARY_COLOR = Color.parseColor("#b5b5b5");
 
     private static final int ROUTE_CASING = Color.parseColor("#000000");
     private static final int ROUTE_CORE = Color.parseColor("#4da3ff");
@@ -71,7 +71,7 @@ final class MapRenderer {
 
         labelHalo.setColor(Color.parseColor("#000000"));
         labelHalo.setStyle(Paint.Style.STROKE);
-        labelHalo.setStrokeWidth(3.6f);
+        labelHalo.setStrokeWidth(4.0f);
         labelHalo.setTextSize(15f);
         labelHalo.setFakeBoldText(true);
         labelHalo.setTextAlign(Paint.Align.CENTER);
@@ -97,15 +97,16 @@ final class MapRenderer {
         Canvas c = new Canvas(bmp);
         c.drawColor(BG_COLOR);
 
+        float roadScale = roadScaleForMpp(anchor.mpp);
         List<TilePlacement> tiles = loadTilesForViewport(anchor, onTileReady);
         if (tiles.isEmpty()) {
             drawFallbackGrid(c);
         } else {
-            drawVectorLayers(c, tiles);
+            drawVectorLayers(c, tiles, roadScale);
         }
 
         List<RectF> reserved = new ArrayList<>();
-        drawRoute(c, anchor, flatLatLng, userLat, userLng, reserved);
+        drawRoute(c, anchor, flatLatLng, userLat, userLng, roadScale, reserved);
 
         if (!tiles.isEmpty()) {
             drawLabels(c, tiles, reserved);
@@ -170,7 +171,13 @@ final class MapRenderer {
         return m;
     }
 
-    private void drawVectorLayers(Canvas c, List<TilePlacement> tiles) {
+    // Scale widths by zoom so city streets read thick at 0.5-0.8 m/px without crowding dense tiles at 1.6-2.4.
+    private static float roadScaleForMpp(double mpp) {
+        if (mpp <= 0.0) return 1.0f;
+        return Math.max(0.70f, Math.min(1.45f, 0.8f / (float) mpp));
+    }
+
+    private void drawVectorLayers(Canvas c, List<TilePlacement> tiles, float roadScale) {
         fillPaint.setColor(PARK_COLOR);
         for (TilePlacement tp : tiles) drawPolys(c, tp.tile.parks, tp.matrix);
 
@@ -181,11 +188,11 @@ final class MapRenderer {
         strokePaint.setStrokeWidth(2.0f);
         for (TilePlacement tp : tiles) drawLines(c, tp.tile.waterways, tp.matrix, 0);
 
-        drawRoadBand(c, tiles, MvtDecoder.ROAD_SERVICE, MvtDecoder.ROAD_SERVICE, ROAD_SERVICE_COLOR, 3.0f);
-        drawRoadBand(c, tiles, MvtDecoder.ROAD_MINOR, MvtDecoder.ROAD_MINOR, ROAD_MINOR_COLOR, 5.0f);
-        drawRoadBand(c, tiles, MvtDecoder.ROAD_TERTIARY, MvtDecoder.ROAD_TERTIARY, ROAD_TERTIARY_COLOR, 7.5f);
-        drawRoadBand(c, tiles, MvtDecoder.ROAD_SECONDARY, MvtDecoder.ROAD_SECONDARY, ROAD_SECONDARY_COLOR, 10.0f);
-        drawRoadBand(c, tiles, MvtDecoder.ROAD_PRIMARY, MvtDecoder.ROAD_MOTORWAY, ROAD_PRIMARY_COLOR, 12.5f);
+        drawRoadBand(c, tiles, MvtDecoder.ROAD_SERVICE, MvtDecoder.ROAD_SERVICE, ROAD_SERVICE_COLOR, 5.5f * roadScale);
+        drawRoadBand(c, tiles, MvtDecoder.ROAD_MINOR, MvtDecoder.ROAD_MINOR, ROAD_MINOR_COLOR, 10.0f * roadScale);
+        drawRoadBand(c, tiles, MvtDecoder.ROAD_TERTIARY, MvtDecoder.ROAD_TERTIARY, ROAD_TERTIARY_COLOR, 13.0f * roadScale);
+        drawRoadBand(c, tiles, MvtDecoder.ROAD_SECONDARY, MvtDecoder.ROAD_SECONDARY, ROAD_SECONDARY_COLOR, 15.5f * roadScale);
+        drawRoadBand(c, tiles, MvtDecoder.ROAD_PRIMARY, MvtDecoder.ROAD_MOTORWAY, ROAD_PRIMARY_COLOR, 17.5f * roadScale);
     }
 
     private void drawRoadBand(Canvas c, List<TilePlacement> tiles,
@@ -254,7 +261,7 @@ final class MapRenderer {
     }
 
     private void drawRoute(Canvas c, AnchorMath.Anchor anchor, double[] flat,
-                           double userLat, double userLng, List<RectF> reserved) {
+                           double userLat, double userLng, float roadScale, List<RectF> reserved) {
         if (flat == null || flat.length < 4) return;
         int n = flat.length / 2;
         AnchorMath.Point[] pts = new AnchorMath.Point[n];
@@ -277,7 +284,7 @@ final class MapRenderer {
             }
             done.lineTo((float) proj.x, (float) proj.y);
             strokePaint.setColor(ROUTE_TRAVELED);
-            strokePaint.setStrokeWidth(5.0f);
+            strokePaint.setStrokeWidth(Math.max(5.0f, 7.0f * roadScale));
             c.drawPath(done, strokePaint);
         }
 
@@ -322,10 +329,10 @@ final class MapRenderer {
         if (drawActive) {
             strokePaint.setStrokeCap(Paint.Cap.BUTT);
             strokePaint.setColor(ROUTE_CASING);
-            strokePaint.setStrokeWidth(15.0f);
+            strokePaint.setStrokeWidth(16.0f);
             c.drawPath(active, strokePaint);
             strokePaint.setColor(ROUTE_CORE);
-            strokePaint.setStrokeWidth(11.0f);
+            strokePaint.setStrokeWidth(12.0f);
             c.drawPath(active, strokePaint);
             strokePaint.setStrokeCap(Paint.Cap.ROUND);
         }
