@@ -4,8 +4,8 @@ package net.wastu.mifitness.enhanced;
 final class NavConfig {
 
     static final String BAND_APP_PKG = "net.wastu.mifitness.nav";
-    static final int BAND_APP_VERSION_CODE = 7;
-    static final String BAND_APP_VERSION_NAME = "v2.3.0";
+    static final int BAND_APP_VERSION_CODE = 8;
+    static final String BAND_APP_VERSION_NAME = "v2.4.0";
     static final int CLOSE_METERS = 100;
 
     private NavConfig() {
