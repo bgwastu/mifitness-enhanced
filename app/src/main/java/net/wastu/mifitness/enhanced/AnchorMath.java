@@ -9,10 +9,10 @@ final class AnchorMath {
     static final double M_PER_DEG = 111_320.0;
     static final int IMG_W = 212;
     static final int IMG_H = 720;
-    static final int VIEW_H = 360;
+    static final int VIEW_H = 368;
     static final int RX0 = 106;
     static final int RY0 = 590;
-    static final int ARROW_Y = 232;
+    static final int ARROW_Y = 236;
     static final int ARROW_X_MIN = 30;
     static final int ARROW_X_MAX = 182;
     static final int NEW_Y_MARGIN = 20;

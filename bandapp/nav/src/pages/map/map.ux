@@ -1,10 +1,9 @@
 <template>
-  <!-- Single-page G-Navigation replica v2.1 for Band 10 (212x520 OLED):
-       - No km/h speed pill, no km clutter in footer (big clean arrival time only).
-       - Big 56px white Google Maps arrow puck + 56px yellow turn arrow.
-       - Larger 196px bottom dock for easy glanceability while riding.
-       - Always-on screen refreshed every 10s while trip is active.
-       - Auto-exits cleanly on idle / end / silence timeout. -->
+  <!-- Neutral OLED dark Google Maps watch UI v2.3 (Band 10, 212x520):
+       - Neutral charcoal-and-white base palette (zero loud yellow).
+       - Color is used strictly for meaning: blue active route, red destination pin,
+         and live traffic status on the arrival time / duration row.
+       - Clean, balanced spacing with always-on screen and automatic trip-end exit. -->
   <div class="page" style="height: {{ 520 + dy }}px;">
     <div class="viewport">
       <image class="mapImg {{ slotA ? 'vis' : 'hid' }}" style="top: {{ topA }}px;" src="{{ srcA }}" oncomplete="onLoadA" onerror="onErrA"></image>
@@ -17,13 +16,13 @@
       <text class="attr {{ !waitingMap && tripState === 'active' ? 'vis' : 'hid' }}">OSM</text>
     </div>
 
-    <div class="dock" style="top: {{ 324 + dy }}px;">
+    <div class="dock" style="top: {{ 336 + dy }}px;">
       <div class="turnRow">
         <image class="turnIcon" src="{{ turnSrc }}"></image>
         <text class="distLine">{{ distText }}</text>
       </div>
       <text class="streetLine">{{ instr }}</text>
-      <div class="etaRow">
+      <div class="metaRow">
         <text class="etaLine" style="color: {{ trafficColor }};">{{ arrival }}</text>
         <text class="durLine {{ tripDur ? 'vis' : 'hid' }}" style="color: {{ trafficColor }};">{{ tripDur }}</text>
       </div>
@@ -50,9 +49,9 @@
   left: 0px;
   top: 0px;
   width: 212px;
-  height: 360px;
+  height: 368px;
   overflow: hidden;
-  background-color: #0b121c;
+  background-color: #0e1116;
 }
 .mapImg {
   position: absolute;
@@ -62,119 +61,117 @@
 }
 .meArrow {
   position: absolute;
-  width: 56px;
-  height: 56px;
+  width: 52px;
+  height: 52px;
 }
 .clockPill {
   position: absolute;
-  left: 68px;
+  left: 70px;
   top: 8px;
-  width: 76px;
-  height: 26px;
-  border-radius: 13px;
-  background-color: rgba(0, 0, 0, 0.72);
-  color: #ffffff;
-  font-size: 17px;
+  width: 72px;
+  height: 24px;
+  border-radius: 12px;
+  background-color: rgba(13, 15, 18, 0.72);
+  color: #f5f7fa;
+  font-size: 16px;
   font-weight: bold;
   text-align: center;
 }
 .lostPill {
   position: absolute;
-  left: 44px;
-  top: 288px;
-  width: 124px;
-  height: 26px;
-  border-radius: 13px;
-  background-color: rgba(0, 0, 0, 0.8);
-  color: #ffd43b;
-  font-size: 15px;
+  left: 46px;
+  top: 298px;
+  width: 120px;
+  height: 24px;
+  border-radius: 12px;
+  background-color: rgba(13, 15, 18, 0.85);
+  color: #f5f7fa;
+  font-size: 14px;
   font-weight: bold;
   text-align: center;
 }
 .waitLabel {
   position: absolute;
   left: 0px;
-  top: 150px;
+  top: 158px;
   width: 212px;
-  color: #d6d6d6;
-  font-size: 20px;
+  color: #d1d5db;
+  font-size: 18px;
   font-weight: bold;
   text-align: center;
 }
 .attr {
   position: absolute;
   left: 170px;
-  top: 300px;
+  top: 312px;
   width: 34px;
-  height: 16px;
+  height: 15px;
   border-radius: 4px;
-  background-color: rgba(0, 0, 0, 0.55);
-  color: #94a3b8;
-  font-size: 10px;
+  background-color: rgba(13, 15, 18, 0.55);
+  color: #9ca3af;
+  font-size: 9px;
   text-align: center;
 }
 .dock {
   position: absolute;
   left: 0px;
   width: 212px;
-  height: 196px;
+  height: 184px;
   background-color: #000000;
   border-top-width: 1px;
-  border-top-color: #1f2937;
-  border-top-left-radius: 20px;
-  border-top-right-radius: 20px;
+  border-top-color: #22262e;
   flex-direction: column;
   align-items: center;
-  padding: 12px 8px 10px 8px;
+  padding: 14px 10px 10px 10px;
 }
 .turnRow {
-  width: 196px;
-  height: 60px;
+  width: 192px;
+  height: 54px;
   flex-direction: row;
   align-items: center;
   justify-content: center;
 }
 .turnIcon {
-  width: 56px;
-  height: 56px;
-  margin-right: 6px;
+  width: 48px;
+  height: 48px;
+  margin-right: 8px;
 }
 .distLine {
-  font-size: 40px;
+  font-size: 38px;
   font-weight: bold;
-  color: #ffd43b;
+  color: #f5f7fa;
   text-align: center;
   lines: 1;
 }
 .streetLine {
-  width: 196px;
-  margin-top: 4px;
-  font-size: 22px;
+  width: 192px;
+  margin-top: 6px;
+  font-size: 19px;
   font-weight: bold;
-  color: #ffffff;
+  color: #d1d5db;
   text-align: center;
   lines: 2;
   text-overflow: ellipsis;
 }
-.etaRow {
-  width: 196px;
-  margin-top: 6px;
+.metaRow {
+  width: 192px;
+  margin-top: 10px;
   flex-direction: row;
   align-items: baseline;
   justify-content: center;
 }
 .etaLine {
-  font-size: 28px;
+  font-size: 25px;
   font-weight: bold;
-  color: #3ee08f;
+  color: #34d399;
   text-align: center;
   lines: 1;
 }
 .durLine {
-  margin-left: 8px;
-  font-size: 22px;
+  margin-left: 10px;
+  font-size: 18px;
   font-weight: bold;
-  color: #3ee08f;
+  color: #34d399;
   text-align: center;
   lines: 1;
 }
@@ -191,20 +188,20 @@
   padding: 20px;
 }
 .ovIcon {
-  width: 72px;
-  height: 72px;
+  width: 68px;
+  height: 68px;
   margin-bottom: 14px;
 }
 .ovTitle {
-  font-size: 24px;
+  font-size: 22px;
   font-weight: bold;
-  color: #ffffff;
+  color: #f5f7fa;
   text-align: center;
 }
 .ovSub {
-  margin-top: 8px;
-  font-size: 17px;
-  color: #9aa0a6;
+  margin-top: 6px;
+  font-size: 16px;
+  color: #9ca3af;
   text-align: center;
 }
 </style>
@@ -228,6 +225,7 @@ const CHECK_TIMEOUT_MS = 12000
 const ACTIVE_SILENCE_MS = 45000
 const GPS_STALE_MS = 30000
 const EXIT_DELAY_MS = 1800
+const PUCK_PX = 52
 
 let link = null
 let recv = null
@@ -295,12 +293,12 @@ export default {
     slotB: false,
     srcA: '',
     srcB: '',
-    topA: -358,
-    topB: -358,
-    meX: 78,
-    meY: 204,
+    topA: -352,
+    topB: -352,
+    meX: 80,
+    meY: 210,
     meSrc: '/common/arrows/me_000.png',
-    turnSrc: '/common/turn_y/s.png',
+    turnSrc: '/common/turn_w/s.png',
     clock: clockText(),
     posLost: false,
     waitingMap: true,
@@ -308,7 +306,7 @@ export default {
     instr: '',
     arrival: '',
     tripDur: '',
-    trafficColor: '#3ee08f'
+    trafficColor: '#34d399'
   },
 
   onInit() {
@@ -365,7 +363,6 @@ export default {
       return
     }
     if (this.tripState !== 'active') return
-    // Periodically re-assert keepScreenOn so Band 10 firmware doesn't dim out mid-trip.
     if (now - lastKeepOnAt >= 10000) {
       lastKeepOnAt = now
       setKeepOn(true)
@@ -439,7 +436,7 @@ export default {
       const top = Math.round(panTopY(p.y))
       if (slot === 'A') this.topA = top
       else this.topB = top
-      const box = arrowBox(p.x, p.y, top, 56)
+      const box = arrowBox(p.x, p.y, top, PUCK_PX)
       this.meX = box.left
       this.meY = box.top
       this.meSrc = arrowFile(arrowAngle(activeAnchor.brg, lastPos.brg))
@@ -474,11 +471,11 @@ export default {
         this.trafficColor = m.tcol
       }
       const cue = String(m.m || '').toUpperCase()
-      if (cue === 'L') this.turnSrc = '/common/turn_y/l.png'
-      else if (cue === 'R') this.turnSrc = '/common/turn_y/r.png'
-      else if (cue === 'U') this.turnSrc = '/common/turn_y/u.png'
-      else if (cue === 'A') this.turnSrc = '/common/turn_y/a.png'
-      else this.turnSrc = '/common/turn_y/s.png'
+      if (cue === 'L') this.turnSrc = '/common/turn_w/l.png'
+      else if (cue === 'R') this.turnSrc = '/common/turn_w/r.png'
+      else if (cue === 'U') this.turnSrc = '/common/turn_w/u.png'
+      else if (cue === 'A') this.turnSrc = '/common/turn_w/a.png'
+      else this.turnSrc = '/common/turn_w/s.png'
     } else if (m.t === 'clock') {
       if (typeof m.o === 'number') offsetMin = m.o
       h24 = m.h24 !== false
@@ -497,7 +494,7 @@ export default {
     if (activeSlot === 'A') this.topA = top
     else if (activeSlot === 'B') this.topB = top
     const ang = arrowAngle(activeAnchor.brg, brg)
-    const box = arrowBox(p.x, p.y, top, 56)
+    const box = arrowBox(p.x, p.y, top, PUCK_PX)
     this.meX = box.left
     this.meY = box.top
     this.meSrc = arrowFile(ang)

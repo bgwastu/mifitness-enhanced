@@ -25,25 +25,25 @@ import java.util.Set;
  */
 final class MapRenderer {
 
-    private static final int BG_COLOR = Color.parseColor("#0b121c");
-    private static final int PARK_COLOR = Color.parseColor("#133224");
-    private static final int LANDUSE_COLOR = Color.parseColor("#111b29");
-    private static final int BUILDING_COLOR = Color.parseColor("#1b2636");
-    private static final int WATER_COLOR = Color.parseColor("#133d63");
-    private static final int GRID_COLOR = Color.parseColor("#182230");
+    private static final int BG_COLOR = Color.parseColor("#0e1116");
+    private static final int PARK_COLOR = Color.parseColor("#14231c");
+    private static final int LANDUSE_COLOR = Color.parseColor("#13171d");
+    private static final int BUILDING_COLOR = Color.parseColor("#1b2028");
+    private static final int WATER_COLOR = Color.parseColor("#152c40");
+    private static final int GRID_COLOR = Color.parseColor("#1c212a");
 
-    private static final int ROAD_CASING_COLOR = Color.parseColor("#09101a");
-    private static final int ROAD_PATH_COLOR = Color.parseColor("#2e4054");
-    private static final int ROAD_SERVICE_COLOR = Color.parseColor("#374b63");
-    private static final int ROAD_MINOR_COLOR = Color.parseColor("#506885");
-    private static final int ROAD_TERTIARY_COLOR = Color.parseColor("#6580a2");
-    private static final int ROAD_SECONDARY_COLOR = Color.parseColor("#7f9dc2");
-    private static final int ROAD_PRIMARY_COLOR = Color.parseColor("#a2bce0");
+    private static final int ROAD_CASING_COLOR = Color.parseColor("#090b0f");
+    private static final int ROAD_PATH_COLOR = Color.parseColor("#2a303a");
+    private static final int ROAD_SERVICE_COLOR = Color.parseColor("#323945");
+    private static final int ROAD_MINOR_COLOR = Color.parseColor("#475060");
+    private static final int ROAD_TERTIARY_COLOR = Color.parseColor("#5b6577");
+    private static final int ROAD_SECONDARY_COLOR = Color.parseColor("#717d91");
+    private static final int ROAD_PRIMARY_COLOR = Color.parseColor("#8d9ab0");
 
-    private static final int ROUTE_SHADOW = Color.parseColor("#061326");
-    private static final int ROUTE_OUTLINE = Color.parseColor("#ffffff");
-    private static final int ROUTE_CORE = Color.parseColor("#1a73e8");
-    private static final int TURN_MARKER_COLOR = Color.parseColor("#ffd43b");
+    private static final int ROUTE_SHADOW = Color.parseColor("#08101c");
+    private static final int ROUTE_OUTLINE = Color.parseColor("#f5f7fa");
+    private static final int ROUTE_CORE = Color.parseColor("#2f80ed");
+    private static final int TURN_MARKER_COLOR = Color.parseColor("#2f80ed");
     private static final int DEST_PIN_COLOR = Color.parseColor("#ea4335");
     private static final int DEST_PIN_DARK = Color.parseColor("#a50e0e");
 
@@ -297,17 +297,15 @@ final class MapRenderer {
             c.drawCircle((float) first.x, (float) first.y, 4.5f, fillPaint);
         }
 
-        // Next upcoming turn marker ("penanda belok") along the route ahead of the anchor.
+        // Next upcoming turn marker (clean neutral white ring + blue center).
         AnchorMath.Point turnPt = findNextTurnMarker(anchor, flatLatLng);
         if (turnPt != null && inView(turnPt)) {
             fillPaint.setColor(ROUTE_SHADOW);
-            c.drawCircle((float) turnPt.x, (float) turnPt.y, 9.5f, fillPaint);
+            c.drawCircle((float) turnPt.x, (float) turnPt.y, 9f, fillPaint);
             fillPaint.setColor(ROUTE_OUTLINE);
-            c.drawCircle((float) turnPt.x, (float) turnPt.y, 8f, fillPaint);
+            c.drawCircle((float) turnPt.x, (float) turnPt.y, 7.5f, fillPaint);
             fillPaint.setColor(TURN_MARKER_COLOR);
-            c.drawCircle((float) turnPt.x, (float) turnPt.y, 5.5f, fillPaint);
-            fillPaint.setColor(BG_COLOR);
-            c.drawCircle((float) turnPt.x, (float) turnPt.y, 2f, fillPaint);
+            c.drawCircle((float) turnPt.x, (float) turnPt.y, 4.2f, fillPaint);
         }
 
         // Classic Google Maps red teardrop destination pin ("penanda tujuan").

@@ -122,7 +122,7 @@ final class NavigationBridge {
     private static String activeNotifKey;
     private static long lastTripSignalAt;
     private static Step currentStep;
-    private static String currentTrafficColor = "#3ee08f";
+    private static String currentTrafficColor = "#34d399";
     private static List<String> currentTrafficDots;
     private static String lastTrafficLog = "";
     private static IconData currentIcon;
@@ -1371,10 +1371,10 @@ final class NavigationBridge {
         int r = (argb >>> 16) & 0xff;
         int g = (argb >>> 8) & 0xff;
         int b = argb & 0xff;
-        if (r >= 165 && g < 130 && b < 130) return "#ff5252"; // red / heavy jam
-        if (r >= 180 && g >= 130 && b < 140) return "#ffd43b"; // yellow / amber slow traffic
-        if (g > r + 20) return "#3ee08f";                      // green / clear traffic
-        return "#3ee08f";
+        if (r >= 165 && g < 130 && b < 130) return "#f87171"; // red / heavy jam
+        if (r >= 180 && g >= 130 && b < 140) return "#fbbf24"; // amber / slow traffic
+        if (g > r + 20) return "#34d399";                      // green / clear traffic
+        return "#34d399";
     }
 
     private static final class TrafficInfo {

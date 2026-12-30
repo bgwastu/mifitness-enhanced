@@ -2,11 +2,11 @@
 export const M_PER_DEG = 111320
 export const IMG_W = 212
 export const IMG_H = 720
-export const VIEW_H = 360
-export const DOCK_TOP = 324
+export const VIEW_H = 368
+export const DOCK_TOP = 336
 export const RX0 = 106
 export const RY0 = 590
-export const ARROW_Y = 232
+export const ARROW_Y = 236
 export const ARROW_X_MIN = 30
 export const ARROW_X_MAX = 182
 export const NEW_Y_MARGIN = 20

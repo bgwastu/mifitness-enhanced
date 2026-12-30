@@ -33,10 +33,7 @@ import java.util.List;
 import io.github.libxposed.service.XposedService;
 import io.github.libxposed.service.XposedServiceHelper;
 
-/**
- * Zero-options Setup Checklist UI. Opens the G-Navigation Band 10 map automatically on trip start
- * and closes automatically when Google Maps navigation ends.
- */
+/** Neutral dark Setup Checklist UI (zero user options, monochrome base palette). */
 public class SettingsActivity extends Activity {
 
     static final String ACTION_INSTALL_RPK = "net.wastu.mifitness.enhanced.INSTALL_RPK";
@@ -46,21 +43,20 @@ public class SettingsActivity extends Activity {
     private static final String MI_FITNESS_PKG = "com.xiaomi.wearable";
     private static final String MAPS_PKG = "com.google.android.apps.maps";
 
-    private static final int BG_DARK = Color.parseColor("#0b0e14");
-    private static final int CARD_BG = Color.parseColor("#161b22");
-    private static final int CARD_BORDER = Color.parseColor("#262d3a");
-    private static final int DIVIDER = Color.parseColor("#21262d");
-    private static final int TEXT_MAIN = Color.parseColor("#f0f6fc");
-    private static final int TEXT_SUB = Color.parseColor("#8b949e");
-    private static final int ACCENT = Color.parseColor("#ffd43b");
-    private static final int GREEN_BG = Color.parseColor("#122e22");
-    private static final int GREEN_FG = Color.parseColor("#3ee08f");
-    private static final int AMBER_BG = Color.parseColor("#33270d");
-    private static final int BLUE_BG = Color.parseColor("#13263d");
-    private static final int BLUE_FG = Color.parseColor("#58a6ff");
-    private static final int RED_BG = Color.parseColor("#38181c");
-    private static final int RED_FG = Color.parseColor("#ff7b72");
-    private static final int GRAY_BG = Color.parseColor("#21262d");
+    private static final int BG_DARK = Color.parseColor("#0d0f12");
+    private static final int CARD_BG = Color.parseColor("#16191e");
+    private static final int CARD_BORDER = Color.parseColor("#272b33");
+    private static final int DIVIDER = Color.parseColor("#22262e");
+    private static final int TEXT_MAIN = Color.parseColor("#f5f7fa");
+    private static final int TEXT_SUB = Color.parseColor("#9ca3af");
+    private static final int BTN_PRIMARY_BG = Color.parseColor("#f5f7fa");
+    private static final int BTN_PRIMARY_FG = Color.parseColor("#0d0f12");
+    private static final int GREEN_BG = Color.parseColor("#132a21");
+    private static final int GREEN_FG = Color.parseColor("#34d399");
+    private static final int NEUTRAL_BG = Color.parseColor("#22262e");
+    private static final int NEUTRAL_FG = Color.parseColor("#d1d5db");
+    private static final int RED_BG = Color.parseColor("#2d171a");
+    private static final int RED_FG = Color.parseColor("#f87171");
 
     private final Handler main = new Handler(Looper.getMainLooper());
     private XposedService xposedService;
@@ -117,40 +113,38 @@ public class SettingsActivity extends Activity {
 
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setPadding(dp(16), dp(58), dp(16), dp(28));
+        root.setPadding(dp(18), dp(58), dp(18), dp(28));
         scroll.addView(root);
 
-        // Header
         LinearLayout header = new LinearLayout(this);
         header.setOrientation(LinearLayout.HORIZONTAL);
         header.setGravity(Gravity.CENTER_VERTICAL);
-        header.setPadding(0, 0, 0, dp(20));
+        header.setPadding(0, 0, 0, dp(22));
 
         LinearLayout titles = new LinearLayout(this);
         titles.setOrientation(LinearLayout.VERTICAL);
         titles.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        titles.addView(text("Mi Fitness Enhanced", 23, TEXT_MAIN, true));
-        TextView subtitle = text("Google Maps live map for Smart Band 10", 13, TEXT_SUB, false);
+        titles.addView(text("Mi Fitness Enhanced", 22, TEXT_MAIN, true));
+        TextView subtitle = text("Google Maps for Smart Band 10", 13, TEXT_SUB, false);
         subtitle.setPadding(0, dp(2), 0, 0);
         titles.addView(subtitle);
         header.addView(titles);
 
-        overallBadge = pill("Checking", GRAY_BG, TEXT_SUB);
+        overallBadge = pill("Checking", NEUTRAL_BG, TEXT_SUB);
         header.addView(overallBadge);
         root.addView(header);
 
-        // Single Setup Checklist Card
         LinearLayout setupCard = card();
         LinearLayout setupHead = new LinearLayout(this);
         setupHead.setOrientation(LinearLayout.HORIZONTAL);
         setupHead.setGravity(Gravity.CENTER_VERTICAL);
         setupHead.setPadding(0, 0, 0, dp(10));
-        TextView setupTitle = text("SETUP", 12, ACCENT, true);
-        setupTitle.setLetterSpacing(0.08f);
+        TextView setupTitle = text("SETUP", 11, TEXT_SUB, true);
+        setupTitle.setLetterSpacing(0.10f);
         setupTitle.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         setupHead.addView(setupTitle);
 
-        TextView refreshBtn = pill("Refresh", GRAY_BG, TEXT_MAIN);
+        TextView refreshBtn = pill("Refresh", NEUTRAL_BG, NEUTRAL_FG);
         refreshBtn.setOnClickListener(v -> {
             justFinished = false;
             errorText = "";
@@ -165,11 +159,10 @@ public class SettingsActivity extends Activity {
         root.addView(setupCard);
 
         TextView note = text(
-                "Zero configuration: starts the Band 10 map automatically when Google Maps begins a trip, "
-                        + "buzzes on turns, and closes automatically when navigation stops.",
+                "Starts the Band 10 map automatically with Google Maps and closes when your trip ends.",
                 12, TEXT_SUB, false);
         note.setGravity(Gravity.CENTER);
-        note.setPadding(dp(12), dp(6), dp(12), 0);
+        note.setPadding(dp(16), dp(6), dp(16), 0);
         root.addView(note);
 
         setContentView(scroll);
@@ -264,15 +257,15 @@ public class SettingsActivity extends Activity {
 
         String mDetail = !vectorOk
                 ? "Waiting for Xposed service"
-                : (mapsOk ? "Reads route, GPS, and live turns directly from Maps" : "Grant Google Maps scope to activate direct feed");
+                : (mapsOk ? "Direct feed from Google Maps active" : "Grant Google Maps scope to continue");
         checklistBody.addView(statusRow(
                 "2. Google Maps Hook",
                 mDetail,
                 mapsOk ? "Ready" : "Required",
-                mapsOk ? GREEN_BG : AMBER_BG,
-                mapsOk ? GREEN_FG : ACCENT));
+                mapsOk ? GREEN_BG : NEUTRAL_BG,
+                mapsOk ? GREEN_FG : TEXT_MAIN));
         if (vectorOk && !mapsOk) {
-            Button reqBtn = styledButton("Enable Google Maps Hook", ACCENT, BG_DARK);
+            Button reqBtn = styledButton("Enable Google Maps Hook", BTN_PRIMARY_BG, BTN_PRIMARY_FG);
             reqBtn.setOnClickListener(v -> xposedService.requestScope(
                     Collections.singletonList(MAPS_PKG),
                     new XposedService.OnScopeEventListener() {
@@ -298,20 +291,20 @@ public class SettingsActivity extends Activity {
         int badgeFg;
         String detail;
         String btnLabel;
-        int btnBg = ACCENT;
-        int btnFg = BG_DARK;
+        int btnBg = BTN_PRIMARY_BG;
+        int btnFg = BTN_PRIMARY_FG;
 
         if (installing) {
             badgeText = "Installing";
-            badgeBg = BLUE_BG;
-            badgeFg = BLUE_FG;
+            badgeBg = NEUTRAL_BG;
+            badgeFg = TEXT_MAIN;
             detail = stepText.isEmpty() ? "Sending app to Band 10..." : stepText;
             btnLabel = "Installing...";
-            btnBg = GRAY_BG;
+            btnBg = NEUTRAL_BG;
             btnFg = TEXT_SUB;
         } else if (!statusLoaded) {
             badgeText = "Checking";
-            badgeBg = GRAY_BG;
+            badgeBg = NEUTRAL_BG;
             badgeFg = TEXT_SUB;
             detail = errorText.isEmpty() ? "Checking Band 10 via Mi Fitness..." : errorText;
             btnLabel = "Install on Band 10";
@@ -319,9 +312,9 @@ public class SettingsActivity extends Activity {
             badgeText = "Offline";
             badgeBg = RED_BG;
             badgeFg = RED_FG;
-            detail = "Open Mi Fitness and connect your Band 10, then tap Refresh.";
-            btnLabel = "Band 10 Not Connected";
-            btnBg = GRAY_BG;
+            detail = "Connect Band 10 in Mi Fitness, then tap Refresh.";
+            btnLabel = "Band 10 Offline";
+            btnBg = NEUTRAL_BG;
             btnFg = TEXT_SUB;
         } else if (appInstalled && installedVc >= NavConfig.BAND_APP_VERSION_CODE) {
             badgeText = "v" + installedVc + " Ready";
@@ -329,38 +322,38 @@ public class SettingsActivity extends Activity {
             badgeFg = GREEN_FG;
             detail = justFinished
                     ? "Updated to " + NavConfig.BAND_APP_VERSION_NAME + "."
-                    : "Watch app " + NavConfig.BAND_APP_VERSION_NAME + " is ready on your Band 10.";
+                    : "Watch app " + NavConfig.BAND_APP_VERSION_NAME + " is installed.";
             btnLabel = "Reinstall " + NavConfig.BAND_APP_VERSION_NAME;
-            btnBg = GRAY_BG;
-            btnFg = TEXT_MAIN;
+            btnBg = NEUTRAL_BG;
+            btnFg = NEUTRAL_FG;
         } else if (appInstalled) {
-            badgeText = "Update v" + installedVc + " -> v" + NavConfig.BAND_APP_VERSION_CODE;
-            badgeBg = AMBER_BG;
-            badgeFg = ACCENT;
-            detail = "G-Navigation layout, big Google Maps arrow, route markers, and auto-close.";
+            badgeText = "v" + installedVc + " -> v" + NavConfig.BAND_APP_VERSION_CODE;
+            badgeBg = NEUTRAL_BG;
+            badgeFg = TEXT_MAIN;
+            detail = "Neutral dark redesign with live traffic color and trip duration.";
             btnLabel = "Update to " + NavConfig.BAND_APP_VERSION_NAME;
         } else {
             badgeText = "Not installed";
-            badgeBg = BLUE_BG;
-            badgeFg = BLUE_FG;
-            detail = "One-tap install of the watch app (" + NavConfig.BAND_APP_VERSION_NAME + ").";
+            badgeBg = NEUTRAL_BG;
+            badgeFg = TEXT_MAIN;
+            detail = "One-tap install of Google Maps watch app (" + NavConfig.BAND_APP_VERSION_NAME + ").";
             btnLabel = "Install on Band 10";
         }
 
-        checklistBody.addView(statusRow("3. Band 10 Nav App", detail, badgeText, badgeBg, badgeFg));
+        checklistBody.addView(statusRow("3. Band 10 App", detail, badgeText, badgeBg, badgeFg));
 
         if (installing) {
             ProgressBar bar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
             bar.setIndeterminate(stepMax <= 0);
-            bar.setProgressTintList(ColorStateList.valueOf(ACCENT));
+            bar.setProgressTintList(ColorStateList.valueOf(TEXT_MAIN));
             bar.setProgressBackgroundTintList(ColorStateList.valueOf(CARD_BORDER));
-            bar.setIndeterminateTintList(ColorStateList.valueOf(ACCENT));
+            bar.setIndeterminateTintList(ColorStateList.valueOf(TEXT_MAIN));
             if (stepMax > 0) {
                 bar.setMax(stepMax);
                 bar.setProgress(Math.min(stepCur, stepMax));
             }
             LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, dp(10));
+                    ViewGroup.LayoutParams.MATCH_PARENT, dp(8));
             blp.topMargin = dp(10);
             bar.setLayoutParams(blp);
             checklistBody.addView(bar);
@@ -375,7 +368,7 @@ public class SettingsActivity extends Activity {
         Button action = styledButton(btnLabel, btnBg, btnFg);
         boolean canClick = !installing && (!statusLoaded || bandConnected);
         action.setEnabled(canClick);
-        action.setAlpha(canClick ? 1f : 0.65f);
+        action.setAlpha(canClick ? 1f : 0.6f);
         action.setOnClickListener(v -> startInstall());
         checklistBody.addView(action);
     }
@@ -384,7 +377,7 @@ public class SettingsActivity extends Activity {
         justFinished = false;
         errorText = "";
         installing = true;
-        stepText = "Reading bundled watch app...";
+        stepText = "Reading watch app...";
         stepCur = 0;
         stepMax = 1;
         renderChecklist();
@@ -417,11 +410,11 @@ public class SettingsActivity extends Activity {
 
     private void updateOverallBadge(boolean ready) {
         if (ready) {
-            setPill(overallBadge, "All Ready", GREEN_BG, GREEN_FG);
+            setPill(overallBadge, "Ready", GREEN_BG, GREEN_FG);
         } else if (installing) {
-            setPill(overallBadge, "Installing", BLUE_BG, BLUE_FG);
+            setPill(overallBadge, "Installing", NEUTRAL_BG, TEXT_MAIN);
         } else {
-            setPill(overallBadge, "Setup", AMBER_BG, ACCENT);
+            setPill(overallBadge, "Setup", NEUTRAL_BG, NEUTRAL_FG);
         }
     }
 
@@ -452,9 +445,9 @@ public class SettingsActivity extends Activity {
         b.setTextSize(15);
         b.setTypeface(null, Typeface.BOLD);
         b.setTextColor(fg);
-        b.setBackground(roundRect(bg, 12, bg == GRAY_BG ? CARD_BORDER : 0, bg == GRAY_BG ? 1 : 0));
+        b.setBackground(roundRect(bg, 12, bg == NEUTRAL_BG ? CARD_BORDER : 0, bg == NEUTRAL_BG ? 1 : 0));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(50));
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(48));
         lp.topMargin = dp(12);
         b.setLayoutParams(lp);
         return b;
