@@ -23,7 +23,10 @@
         <text class="distLine">{{ distText }}</text>
       </div>
       <text class="streetLine">{{ instr }}</text>
-      <text class="etaLine">{{ arrival }}</text>
+      <div class="etaRow">
+        <text class="etaLine" style="color: {{ trafficColor }};">{{ arrival }}</text>
+        <text class="durLine {{ tripDur ? 'vis' : 'hid' }}" style="color: {{ trafficColor }};">{{ tripDur }}</text>
+      </div>
     </div>
 
     <div class="overlay {{ tripState !== 'active' ? 'vis' : 'hid' }}" style="height: {{ 520 + dy }}px;">
@@ -153,12 +156,25 @@
   lines: 2;
   text-overflow: ellipsis;
 }
-.etaLine {
-  width: 192px;
+.etaRow {
+  width: 196px;
   margin-top: 6px;
-  font-size: 30px;
+  flex-direction: row;
+  align-items: baseline;
+  justify-content: center;
+}
+.etaLine {
+  font-size: 28px;
   font-weight: bold;
-  color: #d1fae5;
+  color: #3ee08f;
+  text-align: center;
+  lines: 1;
+}
+.durLine {
+  margin-left: 8px;
+  font-size: 22px;
+  font-weight: bold;
+  color: #3ee08f;
   text-align: center;
   lines: 1;
 }
@@ -290,7 +306,9 @@ export default {
     waitingMap: true,
     distText: '',
     instr: '',
-    arrival: ''
+    arrival: '',
+    tripDur: '',
+    trafficColor: '#3ee08f'
   },
 
   onInit() {
@@ -451,6 +469,10 @@ export default {
       this.distText = m.d || ''
       this.instr = m.i || ''
       this.arrival = parseArriveTime(m.e)
+      this.tripDur = typeof m.dur === 'string' ? m.dur : ''
+      if (typeof m.tcol === 'string' && m.tcol.charAt(0) === '#') {
+        this.trafficColor = m.tcol
+      }
       const cue = String(m.m || '').toUpperCase()
       if (cue === 'L') this.turnSrc = '/common/turn_y/l.png'
       else if (cue === 'R') this.turnSrc = '/common/turn_y/r.png'

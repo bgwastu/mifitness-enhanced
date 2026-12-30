@@ -122,6 +122,9 @@ final class NavigationBridge {
     private static String activeNotifKey;
     private static long lastTripSignalAt;
     private static Step currentStep;
+    private static String currentTrafficColor = "#3ee08f";
+    private static List<String> currentTrafficDots;
+    private static String lastTrafficLog = "";
     private static IconData currentIcon;
     private static String iconSentKey;
     private static String lastSentCore;
@@ -379,6 +382,7 @@ final class NavigationBridge {
         String eta = safeStr(i.getStringExtra("eta"));
         String instr = safeStr(i.getStringExtra("instr"));
         int turnM = i.getIntExtra("turnM", -1);
+        int remS = i.getIntExtra("remS", -1);
         int remM = i.getIntExtra("remM", -1);
         byte[] iconPng = i.getByteArrayExtra("icon");
 
@@ -397,8 +401,8 @@ final class NavigationBridge {
                     remM);
             List<String> etaList = new ArrayList<>(1);
             if (!eta.isEmpty()) etaList.add(eta);
-            Step next = new Step(dist, instr, etaList, -1, remM, turnM,
-                    useIcon != null ? useIcon.key : null, m, null);
+            Step next = new Step(dist, instr, etaList, -1, remM, remS, turnM,
+                    useIcon != null ? useIcon.key : null, m, currentTrafficDots);
             String sessionId = "wear:" + sid;
             boolean starting = activeSessionId == null || !activeSessionId.equals(sessionId);
             activeSessionId = sessionId;
@@ -462,16 +466,29 @@ final class NavigationBridge {
             ensureReceiver(ctx);
         });
         // Track active notification key even while Wear OS feed is active so closing Maps closes Band 10.
+        Notification n = sbn.getNotification();
+        if (n == null || n.extras == null) return;
         String key = sbn.getKey();
+        // Always extract live traffic segment color from ProgressStyle, even while Wear OS is active.
+        TrafficInfo traffic = extractTraffic(n.extras);
         MAIN.post(() -> {
             activeNotifKey = key;
             if (activeSessionId != null) lastTripSignalAt = System.currentTimeMillis();
+            if (traffic != null) {
+                currentTrafficColor = traffic.currentHex;
+                currentTrafficDots = traffic.dots;
+                if (!traffic.summary.equals(lastTrafficLog)) {
+                    lastTrafficLog = traffic.summary;
+                    XposedCtx.log(TAG, "Traffic updated: " + traffic.summary);
+                }
+                if (activeSessionId != null && currentStep != null) {
+                    scheduleSend();
+                }
+            }
         });
         if (System.currentTimeMillis() - lastWearOsAt < WEAR_FRESH_MS) {
             return;
         }
-        Notification n = sbn.getNotification();
-        if (n == null || n.extras == null) return;
         Step parsed = parseStep(n.extras);
         IconData ic = renderIcon(ctx, n);
         MAIN.post(() -> {
@@ -569,6 +586,9 @@ final class NavigationBridge {
         currentRoute = null;
         hasLastLoc = false;
         bandReady = false;
+        currentTrafficColor = "#3ee08f";
+        currentTrafficDots = null;
+        lastTrafficLog = "";
         pendingChunks.clear();
         activeImgId = -1L;
         activeImgStartedAt = 0L;
@@ -1129,11 +1149,14 @@ final class NavigationBridge {
             return;
         }
         try {
+            String dur = formatDuration(s.remSeconds);
             JSONObject msg = new JSONObject()
                     .put("t", "nav")
                     .put("d", s.distance)
                     .put("i", s.instruction)
                     .put("e", new JSONArray(s.eta))
+                    .put("dur", dur)
+                    .put("tcol", currentTrafficColor)
                     .put("p", s.progress)
                     .put("k", s.iconKey != null ? s.iconKey : "")
                     .put("m", s.maneuver.cueCode);
@@ -1298,8 +1321,72 @@ final class NavigationBridge {
         int raw = e.getInt(Notification.EXTRA_PROGRESS, 0);
         int progress = max > 0 ? Math.max(0, Math.min(100, raw * 100 / max)) : -1;
         int remainingMeters = max > 0 ? Math.max(0, max - raw) : -1;
-        return new Step(distance, instruction, eta, progress, remainingMeters, -1, null,
+        return new Step(distance, instruction, eta, progress, remainingMeters, -1, -1, null,
                 IconClassifier.Maneuver.UNKNOWN, parseTraffic(e));
+    }
+
+    static String formatDuration(int sec) {
+        if (sec <= 0) return "";
+        if (sec < 60) return "1m";
+        int mins = (sec + 30) / 60;
+        if (mins < 60) return mins + "m";
+        int h = mins / 60;
+        int m = mins % 60;
+        return m == 0 ? (h + "h") : (h + "h " + m + "m");
+    }
+
+    @SuppressWarnings("deprecation")
+    private static TrafficInfo extractTraffic(Bundle e) {
+        Object raw = e.get("android.progressSegments");
+        if (!(raw instanceof List)) return null;
+        List<int[]> segs = new ArrayList<>();
+        for (Object item : (List<?>) raw) {
+            if (!(item instanceof Bundle)) continue;
+            Bundle b = (Bundle) item;
+            Integer len = findInt(b, "length");
+            Integer color = findInt(b, "color");
+            if (len != null && color != null && len > 0) segs.add(new int[]{len, color});
+        }
+        if (segs.isEmpty()) return null;
+        int progress = Math.max(0, e.getInt(Notification.EXTRA_PROGRESS, 0));
+        int curColor = segs.get(0)[1];
+        long cursor = 0;
+        for (int[] seg : segs) {
+            cursor += seg[0];
+            if (progress < cursor) {
+                curColor = seg[1];
+                break;
+            }
+            curColor = seg[1];
+        }
+        String hex = classifyTrafficColor(curColor);
+        StringBuilder sb = new StringBuilder();
+        sb.append("cur=").append(String.format(Locale.ROOT, "#%06x", curColor & 0xffffff))
+                .append("->").append(hex).append(" segs=").append(segs.size());
+        return new TrafficInfo(hex, trafficDots(segs), sb.toString());
+    }
+
+    /** Maps Google Maps RGB segment color to high-contrast OLED green / yellow / red. */
+    static String classifyTrafficColor(int argb) {
+        int r = (argb >>> 16) & 0xff;
+        int g = (argb >>> 8) & 0xff;
+        int b = argb & 0xff;
+        if (r >= 165 && g < 130 && b < 130) return "#ff5252"; // red / heavy jam
+        if (r >= 180 && g >= 130 && b < 140) return "#ffd43b"; // yellow / amber slow traffic
+        if (g > r + 20) return "#3ee08f";                      // green / clear traffic
+        return "#3ee08f";
+    }
+
+    private static final class TrafficInfo {
+        final String currentHex;
+        final List<String> dots;
+        final String summary;
+
+        TrafficInfo(String currentHex, List<String> dots, String summary) {
+            this.currentHex = currentHex;
+            this.dots = dots;
+            this.summary = summary;
+        }
     }
 
     static String[] splitLeadingDistance(String s) {
@@ -1457,19 +1544,21 @@ final class NavigationBridge {
         final List<String> eta;
         final int progress;
         final int remainingMeters;
+        final int remSeconds;
         final int turnMeters;
         final String iconKey;
         final IconClassifier.Maneuver maneuver;
         final List<String> traffic;
 
         Step(String distance, String instruction, List<String> eta, int progress,
-             int remainingMeters, int turnMeters, String iconKey,
+             int remainingMeters, int remSeconds, int turnMeters, String iconKey,
              IconClassifier.Maneuver maneuver, List<String> traffic) {
             this.distance = distance;
             this.instruction = instruction;
             this.eta = eta;
             this.progress = progress;
             this.remainingMeters = remainingMeters;
+            this.remSeconds = remSeconds;
             this.turnMeters = turnMeters;
             this.iconKey = iconKey;
             this.maneuver = maneuver;
@@ -1477,7 +1566,7 @@ final class NavigationBridge {
         }
 
         Step withIconAndManeuver(String nextIconKey, IconClassifier.Maneuver nextManeuver) {
-            return new Step(distance, instruction, eta, progress, remainingMeters, turnMeters,
+            return new Step(distance, instruction, eta, progress, remainingMeters, remSeconds, turnMeters,
                     nextIconKey, nextManeuver, traffic);
         }
 
@@ -1488,6 +1577,7 @@ final class NavigationBridge {
             Step other = (Step) o;
             return progress == other.progress
                     && remainingMeters == other.remainingMeters
+                    && remSeconds == other.remSeconds
                     && turnMeters == other.turnMeters
                     && Objects.equals(distance, other.distance)
                     && Objects.equals(instruction, other.instruction)
@@ -1499,7 +1589,7 @@ final class NavigationBridge {
 
         @Override
         public int hashCode() {
-            return Objects.hash(distance, instruction, eta, progress, remainingMeters, turnMeters,
+            return Objects.hash(distance, instruction, eta, progress, remainingMeters, remSeconds, turnMeters,
                     iconKey, maneuver, traffic);
         }
     }
