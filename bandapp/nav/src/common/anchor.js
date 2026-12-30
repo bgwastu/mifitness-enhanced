@@ -1,9 +1,9 @@
 // Pure math matching AnchorMath.java with adaptive layoutFor(h) and route-up puck rotation.
 export const M_PER_DEG = 111320
 export const IMG_W = 212
-export const IMG_H = 720
+export const IMG_H = 420
 export const RX0 = 106
-export const RY0 = 590
+export const RY0 = 335
 export const ARROW_X_MIN = 28
 export const ARROW_X_MAX = 184
 export const NEW_Y_MARGIN = 20
@@ -14,7 +14,7 @@ const RAD = Math.PI / 180
 export function layoutFor(rawH) {
   const h = rawH > 0 ? Math.max(212, Math.min(620, Math.round(rawH))) : 520
   const compact = h < 420
-  const dockH = compact ? 104 : 216
+  const dockH = compact ? 104 : 202
   const dockTop = Math.max(96, h - dockH)
   const viewH = dockTop
   const arrowY = Math.round(dockTop * 0.74)

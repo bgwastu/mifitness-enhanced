@@ -384,28 +384,30 @@ final class IconClassifier {
         return maneuver.name() + "|" + norm;
     }
 
-    /** Non-overlapping Morse-style 2/59 vibration pulse arrays (on/off ms). */
+    static final java.util.List<Integer> OFF_ROUTE_PATTERN = Arrays.asList(500);
+
+    /** Motorcycle pulse-count 2/59 vibration arrays (on/off ms); straight is silent. */
     static java.util.List<Integer> patternFor(Maneuver m) {
         switch (m) {
             case LEFT:
             case SLIGHT_LEFT:
             case SHARP_LEFT:
             case KEEP_LEFT:
-                return Arrays.asList(120, 120, 120, 150, 420);
+                return Arrays.asList(150, 120, 150, 120, 150);
             case RIGHT:
             case SLIGHT_RIGHT:
             case SHARP_RIGHT:
             case KEEP_RIGHT:
-                return Arrays.asList(420, 150, 120, 120, 120);
+                return Arrays.asList(260, 180, 260);
             case UTURN:
-                return Arrays.asList(380, 140, 120, 140, 380);
+                return Arrays.asList(400, 160, 400);
             case DESTINATION:
-                return Arrays.asList(420, 180, 420, 180, 420);
+                return Arrays.asList(320, 160, 320, 160, 320);
             case ROUNDABOUT:
-                return Arrays.asList(200, 120, 200);
+                return Arrays.asList(200, 140, 200);
             case STRAIGHT:
             default:
-                return Arrays.asList(380);
+                return java.util.Collections.emptyList();
         }
     }
 }

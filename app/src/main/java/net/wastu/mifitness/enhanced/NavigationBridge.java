@@ -141,7 +141,7 @@ final class NavigationBridge {
     private static boolean dirty;
     private static boolean sendScheduled;
     private static String lastVibKey;
-    private static String lastCloseVibKey;
+    private static boolean offRouteVibSent;
     private static String pendingVibCue = "";
 
     private static double[] currentRoute;
@@ -692,7 +692,7 @@ final class NavigationBridge {
         iconSentKey = null;
         lastSentCore = null;
         lastVibKey = null;
-        lastCloseVibKey = null;
+        offRouteVibSent = false;
         pendingVibCue = "";
         pendingChunks.clear();
         bandReady = false;
@@ -779,9 +779,14 @@ final class NavigationBridge {
         if (ri.crossTrackM > OFF_ROUTE_METERS) {
             if (offRouteSince == 0L) offRouteSince = now;
             offRoute = (now - offRouteSince >= OFF_ROUTE_HOLD_MS);
+            if (offRoute && !offRouteVibSent) {
+                offRouteVibSent = true;
+                sendRawVibration(IconClassifier.OFF_ROUTE_PATTERN, "OFF_ROUTE", "offRoute");
+            }
         } else {
             offRouteSince = 0L;
             offRoute = false;
+            offRouteVibSent = false;
         }
     }
 
@@ -800,7 +805,7 @@ final class NavigationBridge {
         iconSentKey = null;
         lastSentCore = null;
         lastVibKey = null;
-        lastCloseVibKey = null;
+        offRouteVibSent = false;
         pendingVibCue = "";
         pendingLaunch = false;
         currentRoute = null;
@@ -850,28 +855,22 @@ final class NavigationBridge {
     }
 
     private static void maybeTriggerVibration(Step s) {
-        if (s.maneuver == IconClassifier.Maneuver.UNKNOWN) {
+        if (s.maneuver == IconClassifier.Maneuver.UNKNOWN || s.maneuver == IconClassifier.Maneuver.STRAIGHT) {
             return;
         }
         String dkey = IconClassifier.dedupKey(s.maneuver, s.instruction);
-        int leadMeters = (int) Math.max(40, Math.min(250, Math.round(lastSpd * 8.0)));
-        int turnM = s.turnMeters >= 0 ? s.turnMeters : polyTurnMeters;
-        boolean closeNow = turnM >= 0
-                ? turnM <= leadMeters
-                : IconClassifier.isCloseDistance(s.distance, leadMeters);
-        boolean fire = false;
-        String tag = "";
-        if (!dkey.equals(lastVibKey)) {
-            lastVibKey = dkey;
-            lastCloseVibKey = null;
-            fire = true;
-            tag = "step";
-        } else if (closeNow && !dkey.equals(lastCloseVibKey)) {
-            lastCloseVibKey = dkey;
-            fire = true;
-            tag = "close<" + leadMeters + "m";
+        if (dkey.equals(lastVibKey)) {
+            return;
         }
-        if (!fire) return;
+        int leadMeters = (int) Math.max(70, Math.min(220, Math.round(lastSpd * 7.0)));
+        int turnM = s.turnMeters >= 0 ? s.turnMeters : polyTurnMeters;
+        boolean inWindow = s.maneuver == IconClassifier.Maneuver.DESTINATION
+                || (turnM >= 0 ? turnM <= leadMeters : IconClassifier.isCloseDistance(s.distance, leadMeters));
+        if (!inWindow) {
+            return;
+        }
+        lastVibKey = dkey;
+        String tag = s.maneuver == IconClassifier.Maneuver.DESTINATION ? "arrival" : "turn<" + leadMeters + "m";
         if (sendNativeVibration(s.maneuver, tag)) {
             pendingVibCue = "";
             return;
@@ -880,6 +879,12 @@ final class NavigationBridge {
     }
 
     private static boolean sendNativeVibration(IconClassifier.Maneuver m, String reason) {
+        List<Integer> pattern = IconClassifier.patternFor(m);
+        if (pattern.isEmpty()) return false;
+        return sendRawVibration(pattern, m.name(), reason);
+    }
+
+    private static boolean sendRawVibration(List<Integer> pattern, String label, String reason) {
         if (xms == null || !xms.hasCoreClient() || cachedDid == null || cachedDid.isEmpty()) {
             return false;
         }
@@ -887,7 +892,7 @@ final class NavigationBridge {
             return false;
         }
         try {
-            byte[] packet = ProtoWriter.vibrationPlay(IconClassifier.patternFor(m));
+            byte[] packet = ProtoWriter.vibrationPlay(pattern);
             int rc = (int) xms.coreCallMethod.invoke(
                     xms.coreClientInstance,
                     CORE_CALL_TYPE_WEAR_PACKET,
@@ -896,7 +901,7 @@ final class NavigationBridge {
                     Boolean.FALSE,
                     coreCallback,
                     5_000);
-            XposedCtx.log(TAG, "Sent 2/59 " + m.name() + " (" + reason + ") rc=" + rc);
+            XposedCtx.log(TAG, "Sent 2/59 " + label + " (" + reason + ") rc=" + rc);
             return rc >= 0;
         } catch (Throwable t) {
             XposedCtx.logErr(TAG, "Native 2/59 call failed", t);
@@ -1419,7 +1424,7 @@ final class NavigationBridge {
             JSONObject msg = new JSONObject()
                     .put("t", "nav")
                     .put("d", s.distance)
-                    .put("i", instr)
+                    .put("i", shortRoadName(instr))
                     .put("e", new JSONArray(s.eta))
                     .put("dur", dur)
                     .put("tcol", currentTrafficColor)
@@ -1655,6 +1660,18 @@ final class NavigationBridge {
         return m.matches() ? m.group(1).trim() : instr.trim();
     }
 
+    /** Shortens display road names for 1-line motorcycle glances ("Jl. Mesjid Agung / Jl. X" -> "Mesjid Agung"). */
+    static String shortRoadName(String road) {
+        if (road == null) return "";
+        String r = road.trim();
+        int slash = r.indexOf('/');
+        if (slash >= 4) {
+            r = r.substring(0, slash).trim();
+        }
+        String stripped = r.replaceFirst("(?i)^(?:jl\\.?|jalan)\\s+", "").trim();
+        return stripped.length() >= 3 ? stripped : r;
+    }
+
     /** Uses Google Maps' notification verb when Wear OS sends only a bare road name, guarded by road-name match. */
     static String pickEffectiveInstruction(String wearInstr, String notifInstr) {
         String w = wearInstr != null ? wearInstr.trim() : "";
@@ -1713,7 +1730,7 @@ final class NavigationBridge {
         int b = argb & 0xff;
         if (r >= 165 && g < 130 && b < 130) return "#f87171"; // red / heavy jam
         if (r >= 180 && g >= 130 && b < 140) return "#fbbf24"; // amber / slow traffic
-        if (g > r + 20) return "#34d399";                      // green / clear traffic
+        if (g > r + 20 && g > b + 20) return "#34d399";        // green / clear traffic (ignore #0f53ff route blue)
         return "";
     }
 

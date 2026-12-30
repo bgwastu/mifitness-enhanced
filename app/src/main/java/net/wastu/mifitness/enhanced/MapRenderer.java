@@ -30,14 +30,14 @@ final class MapRenderer {
     private static final int GRID_COLOR = Color.parseColor("#161616");
 
     private static final int ROAD_SERVICE_COLOR = Color.parseColor("#2e2e2e");
-    private static final int ROAD_MINOR_COLOR = Color.parseColor("#4a4a4a");
+    private static final int ROAD_MINOR_COLOR = Color.parseColor("#545454");
     private static final int ROAD_TERTIARY_COLOR = Color.parseColor("#6a6a6a");
     private static final int ROAD_SECONDARY_COLOR = Color.parseColor("#8a8a8a");
     private static final int ROAD_PRIMARY_COLOR = Color.parseColor("#a8a8a8");
 
     private static final int ROUTE_CASING = Color.parseColor("#000000");
-    private static final int ROUTE_CORE = Color.parseColor("#3b8cff");
-    private static final int ROUTE_TRAVELED = Color.parseColor("#4a4a4a");
+    private static final int ROUTE_CORE = Color.parseColor("#4da3ff");
+    private static final int ROUTE_TRAVELED = Color.parseColor("#333333");
     private static final int TURN_ARROW_COLOR = Color.parseColor("#f5f7fa");
     private static final int DEST_PIN_COLOR = Color.parseColor("#ea4335");
     private static final int DEST_PIN_DARK = Color.parseColor("#8e1111");
@@ -277,7 +277,7 @@ final class MapRenderer {
             }
             done.lineTo((float) proj.x, (float) proj.y);
             strokePaint.setColor(ROUTE_TRAVELED);
-            strokePaint.setStrokeWidth(6.0f);
+            strokePaint.setStrokeWidth(5.0f);
             c.drawPath(done, strokePaint);
         }
 
@@ -292,10 +292,10 @@ final class MapRenderer {
             }
         }
         strokePaint.setColor(ROUTE_CASING);
-        strokePaint.setStrokeWidth(13.0f);
+        strokePaint.setStrokeWidth(14.0f);
         c.drawPath(active, strokePaint);
         strokePaint.setColor(ROUTE_CORE);
-        strokePaint.setStrokeWidth(8.5f);
+        strokePaint.setStrokeWidth(10.0f);
         c.drawPath(active, strokePaint);
 
         // Directional white turn arrow along the route at the upcoming turn.

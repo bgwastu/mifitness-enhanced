@@ -24,7 +24,7 @@
         </div>
 
         <div class="streetRow {{ hasDist ? 'vis' : 'hid' }}">
-          <text class="streetLine" style="width: {{ thenSrc ? 158 : 188 }}px;">{{ displayInstr }}</text>
+          <text class="streetLine" style="width: {{ thenSrc ? 152 : 188 }}px;">{{ displayInstr }}</text>
           <image class="thenIcon {{ thenSrc ? 'vis' : 'hid' }}" src="{{ thenSrc }}"></image>
         </div>
 
@@ -65,7 +65,7 @@
   left: 0px;
   top: 0px;
   width: 212px;
-  height: 304px;
+  height: 318px;
   overflow: hidden;
   background-color: #000000;
 }
@@ -73,7 +73,7 @@
   position: absolute;
   left: 0px;
   width: 212px;
-  height: 720px;
+  height: 420px;
 }
 .meArrow {
   position: absolute;
@@ -82,14 +82,14 @@
 }
 .clockPill {
   position: absolute;
-  left: 70px;
-  top: 10px;
-  width: 72px;
-  height: 26px;
-  border-radius: 13px;
-  background-color: rgba(0, 0, 0, 0.8);
-  color: #f5f7fa;
-  font-size: 18px;
+  left: 78px;
+  top: 6px;
+  width: 56px;
+  height: 20px;
+  border-radius: 10px;
+  background-color: rgba(0, 0, 0, 0.72);
+  color: #9ca3af;
+  font-size: 14px;
   font-weight: bold;
   text-align: center;
 }
@@ -118,14 +118,14 @@
   position: absolute;
   left: 0px;
   width: 212px;
-  height: 216px;
+  height: 202px;
   background-color: #000000;
 }
 .turnBar {
   position: absolute;
   left: 0px;
   top: 0px;
-  height: 4px;
+  height: 6px;
   background-color: #f5f7fa;
 }
 .dockFull {
@@ -133,49 +133,49 @@
   left: 0px;
   top: 0px;
   width: 212px;
-  height: 216px;
+  height: 202px;
 }
 .turnRow {
   position: absolute;
   left: 12px;
   top: 10px;
   width: 188px;
-  height: 56px;
+  height: 64px;
   flex-direction: row;
   align-items: center;
 }
 .turnIcon {
-  width: 56px;
-  height: 56px;
+  width: 64px;
+  height: 64px;
 }
 .distGroup {
   position: absolute;
-  left: 64px;
+  left: 70px;
   top: 0px;
-  width: 132px;
-  height: 56px;
+  width: 122px;
+  height: 64px;
   flex-direction: row;
   align-items: baseline;
 }
 .distNum {
-  font-size: 44px;
+  font-size: 48px;
   font-weight: bold;
   color: #ffffff;
   lines: 1;
 }
 .distUnit {
   margin-left: 4px;
-  font-size: 22px;
+  font-size: 20px;
   font-weight: bold;
   color: #b0b0b0;
   lines: 1;
 }
 .instrInline {
   position: absolute;
-  left: 64px;
+  left: 70px;
   top: 0px;
-  width: 124px;
-  height: 56px;
+  width: 120px;
+  height: 64px;
   font-size: 20px;
   font-weight: bold;
   color: #f5f7fa;
@@ -185,29 +185,29 @@
 .streetRow {
   position: absolute;
   left: 12px;
-  top: 70px;
+  top: 78px;
   width: 188px;
-  height: 56px;
+  height: 32px;
   flex-direction: row;
   align-items: center;
 }
 .streetLine {
   width: 188px;
-  font-size: 22px;
+  font-size: 18px;
   font-weight: bold;
-  color: #f5f7fa;
-  lines: 2;
+  color: #b0b0b0;
+  lines: 1;
   text-overflow: ellipsis;
 }
 .thenIcon {
-  width: 24px;
-  height: 24px;
+  width: 30px;
+  height: 30px;
   margin-left: 6px;
 }
 .metaRow {
   position: absolute;
   left: 18px;
-  top: 132px;
+  top: 116px;
   width: 176px;
   height: 32px;
   flex-direction: row;
@@ -422,10 +422,10 @@ export default {
     slotB: false,
     srcA: '',
     srcB: '',
-    topA: -366,
-    topB: -366,
+    topA: -100,
+    topB: -100,
     meX: 86,
-    meY: 205,
+    meY: 215,
     meSrc: '/common/arrows_v2/me_000.png',
     turnSrc: '/common/turn_w3/q.png',
     thenSrc: '',

@@ -8,10 +8,10 @@ final class AnchorMath {
 
     static final double M_PER_DEG = 111_320.0;
     static final int IMG_W = 212;
-    static final int IMG_H = 720;
+    static final int IMG_H = 420;
     static final int DEFAULT_PAGE_H = 520;
     static final int RX0 = 106;
-    static final int RY0 = 590;
+    static final int RY0 = 335;
     static final int NEW_Y_MARGIN = 20;
     static final int X_LIMIT = 60;
     static final double TURN_LIMIT = 25.0;
@@ -21,7 +21,7 @@ final class AnchorMath {
     static final double DEST_FIT_MAX_M = 400.0;
     static final double DEST_SLICE_TOL_M = 300.0;
     static final int RX_SHIFT_MAX = 40;
-    static final int PIN_TOP_SAFE = 77;   // clock pill bottom (36) + margin (8) + pin height (33)
+    static final int PIN_TOP_SAFE = 67;   // compact clock bottom (26) + margin (8) + pin height (33)
     static final int PIN_BOT_MARGIN = 12;
     static final int STADIUM_R = 106;
     static final int PIN_HALF_W_MARGIN = 20; // pin half width (12) + margin (8)
@@ -66,7 +66,7 @@ final class AnchorMath {
     static Layout layoutFor(int rawPageH) {
         int h = rawPageH > 0 ? Math.max(212, Math.min(620, rawPageH)) : DEFAULT_PAGE_H;
         boolean compact = h < 420;
-        int dockH = compact ? 104 : 216;
+        int dockH = compact ? 104 : 202;
         int dockTop = Math.max(96, h - dockH);
         int viewH = dockTop;
         int arrowY = (int) Math.round(dockTop * 0.74);
