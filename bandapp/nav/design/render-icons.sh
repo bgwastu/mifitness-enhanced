@@ -4,7 +4,7 @@
 set -eu
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 STATUS="$ROOT/src/common/status_v2"
-TURN="$ROOT/src/common/turn_w"
+TURN="$ROOT/src/common/turn_w2"
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 mkdir -p "$STATUS" "$TURN"
@@ -18,7 +18,7 @@ render() {
   magick "$TMP/raw.png" -strip "PNG32:$out"
 }
 
-# Status icons (96x96 RGBA, neutral monochrome palette; renamed to status_v2 to bust Band 10 cache)
+# Status icons (96x96 RGBA, neutral monochrome palette)
 render 96 "$STATUS/phone.png" <<'SVG'
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" fill="none">
   <rect x="14.75" y="6.75" width="18.5" height="34.5" rx="3.25" stroke="#8c8c8c" stroke-width="3.5"/>
@@ -47,7 +47,7 @@ render 96 "$STATUS/flag.png" <<'SVG'
 </svg>
 SVG
 
-# Maneuver icons (48x48 RGBA, pure white #f5f7fa)
+# Maneuver icons (96x96 RGBA, pure white #f5f7fa, crisp for 62px display)
 for spec in "l:<path fill='#f5f7fa' d='M44 54V28c0-3.3-2.7-6-6-6H24V12L8 26l16 14V30h12v24z'/>" \
             "r:<path fill='#f5f7fa' d='M20 54V28c0-3.3 2.7-6 6-6h14V12l16 14-16 14V30H28v24z'/>" \
             "u:<path fill='#f5f7fa' d='M46 54V26C46 16.1 37.9 8 28 8S10 16.1 10 26v12H2l12 14 12-14h-8V26c0-5.5 4.5-10 10-10s10 4.5 10 10v28z'/>" \
@@ -55,7 +55,7 @@ for spec in "l:<path fill='#f5f7fa' d='M44 54V28c0-3.3-2.7-6-6-6H24V12L8 26l16 1
             "a:<path fill='#f5f7fa' fill-rule='evenodd' d='M32 6c-10.5 0-19 8.5-19 19 0 13.5 19 33 19 33s19-19.5 19-33C51 14.5 42.5 6 32 6zm0 11a8 8 0 1 1 0 16 8 8 0 0 1 0-16z'/>"; do
   name="${spec%%:*}"
   body="${spec#*:}"
-  render 48 "$TURN/${name}.png" <<SVG
+  render 96 "$TURN/${name}.png" <<SVG
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">$body</svg>
 SVG
 done

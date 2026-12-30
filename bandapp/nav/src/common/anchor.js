@@ -1,9 +1,9 @@
-// Pure math matching AnchorMath.java for the 212x360 G-Navigation map viewport above the 196px dock.
+// Pure math matching AnchorMath.java for the 212px-wide heading-up map above the navigation dock.
 export const M_PER_DEG = 111320
 export const IMG_W = 212
 export const IMG_H = 720
 export const VIEW_H = 368
-export const DOCK_TOP = 336
+export const DOCK_TOP = 332
 export const RX0 = 106
 export const RY0 = 590
 export const ARROW_Y = 236

@@ -46,8 +46,8 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * Drives net.wastu.mifitness.nav on Band 10 from Google Maps' Wear OS Data Layer hook
- * (primary: exact route polyline, live GPS, turn meters, 52x52 PNG icon) with automatic
+ * Drives net.wastu.mifitness.nav on connected Xiaomi wearables from Google Maps' Wear OS Data
+ * Layer hook (primary: exact route polyline, live GPS, turn meters, icon) with automatic
  * fallback to ProgressStyle notifications when the Wear OS hook is inactive (>15 s).
  */
 final class NavigationBridge {
@@ -110,6 +110,8 @@ final class NavigationBridge {
     private static boolean pendingStatusReply;
     private static boolean pendingPostInstallVerify;
     private static boolean oldNavUninstallSent;
+    private static int autoInstallTriedVc = -1;
+    private static int autoCheckRetries;
     private static boolean installingRpk;
     private static String installStep = "";
     private static int installCur;
@@ -215,7 +217,7 @@ final class NavigationBridge {
             sendCallback = makeXmsCallback(cl, "sendPhoneMessage");
             coreCallback = makeCoreCallback(cl);
 
-            // Band 10 reports isSupportThirdPartyApp=false in Mi Fitness 3.60.0i, which makes
+            // Some wearables report isSupportThirdPartyApp=false in Mi Fitness 3.60.0i, which makes
             // XmsComponent$XmsDataHandler silently drop all 20/6 and 20/9 packets.
             if (xms.isSupportThirdPartyApp != null) {
                 XposedCtx.hook(xms.isSupportThirdPartyApp, chain -> Boolean.TRUE);
@@ -349,9 +351,78 @@ final class NavigationBridge {
                 ctx.registerReceiver(rx, filter);
             }
             XposedCtx.log(TAG, "Registered direct Maps + RPK receiver");
+            scheduleAutoCheck(5_000L);
         } catch (Throwable t) {
             receiverRegistered = false;
             XposedCtx.logErr(TAG, "Failed registering receiver", t);
+        }
+    }
+
+    private static void scheduleAutoCheck(long delayMs) {
+        MAIN.postDelayed(() -> {
+            if (installingRpk) return;
+            Object model = resolveModel();
+            if (model == null) {
+                if (autoCheckRetries < 6) {
+                    autoCheckRetries++;
+                    scheduleAutoCheck(10_000L);
+                }
+                return;
+            }
+            if (!queryingApps && autoInstallTriedVc != NavConfig.BAND_APP_VERSION_CODE) {
+                queryInstalledApps(model);
+            }
+        }, delayMs);
+    }
+
+    private static void maybeAutoInstallAsync(boolean installed, int currentVc) {
+        if (installingRpk || activeSessionId != null) return;
+        if (installed && currentVc >= NavConfig.BAND_APP_VERSION_CODE) {
+            autoInstallTriedVc = NavConfig.BAND_APP_VERSION_CODE;
+            return;
+        }
+        if (autoInstallTriedVc == NavConfig.BAND_APP_VERSION_CODE) return;
+        autoInstallTriedVc = NavConfig.BAND_APP_VERSION_CODE;
+        io.github.libxposed.api.XposedModule mod = XposedCtx.module();
+        if (mod == null) return;
+        String apkPath;
+        try {
+            apkPath = mod.getModuleApplicationInfo().sourceDir;
+        } catch (Throwable t) {
+            XposedCtx.logErr(TAG, "Cannot locate module APK for auto-install", t);
+            return;
+        }
+        if (apkPath == null || apkPath.isEmpty()) return;
+        XposedCtx.log(TAG, "Auto-installing " + NavConfig.BAND_APP_PKG + " "
+                + NavConfig.BAND_APP_VERSION_NAME + " (current vc=" + (installed ? currentVc : -1) + ")");
+        new Thread(() -> {
+            byte[] rpk = readBundledRpk(apkPath);
+            if (rpk == null || rpk.length == 0) {
+                XposedCtx.log(TAG, "Auto-install aborted: assets/mfe-nav.rpk missing");
+                return;
+            }
+            MAIN.post(() -> {
+                if (!installingRpk && activeSessionId == null && resolveModel() != null) {
+                    handleInstallRequest(NavConfig.BAND_APP_PKG, NavConfig.BAND_APP_VERSION_CODE, rpk);
+                }
+            });
+        }, "mfe-auto-install").start();
+    }
+
+    private static byte[] readBundledRpk(String apkPath) {
+        try (java.util.zip.ZipFile zf = new java.util.zip.ZipFile(apkPath)) {
+            java.util.zip.ZipEntry entry = zf.getEntry("assets/mfe-nav.rpk");
+            if (entry == null) return null;
+            try (java.io.InputStream in = zf.getInputStream(entry);
+                 java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream(160_000)) {
+                byte[] buf = new byte[8192];
+                int n;
+                while ((n = in.read(buf)) != -1) out.write(buf, 0, n);
+                return out.toByteArray();
+            }
+        } catch (Throwable t) {
+            XposedCtx.logErr(TAG, "Failed reading assets/mfe-nav.rpk", t);
+            return null;
         }
     }
 
@@ -467,7 +538,7 @@ final class NavigationBridge {
             appContext = ctx;
             ensureReceiver(ctx);
         });
-        // Track active notification key even while Wear OS feed is active so closing Maps closes Band 10.
+        // Track active notification key even while Wear OS feed is active so closing Maps closes the watch app.
         Notification n = sbn.getNotification();
         if (n == null || n.extras == null) return;
         String key = sbn.getKey();
@@ -947,7 +1018,7 @@ final class NavigationBridge {
         Object model = resolveModel();
         installingRpk = true;
         installError = "";
-        installStep = "Preparing Band 10...";
+        installStep = "Preparing watch...";
         installCur = 0;
         installMax = 1;
         broadcastStatus(model != null, installedVersionCode >= 0, installedVersionCode,
@@ -978,7 +1049,7 @@ final class NavigationBridge {
                     navFingerprint = null;
                     installedVersionCode = -1;
                     pendingPostInstallVerify = true;
-                    installStep = "Confirming version on Band 10...";
+                    installStep = "Verifying version...";
                     broadcastStatus(cachedModel != null, false, -1,
                             true, installStep, installMax, installMax, "", false);
                     MAIN.postDelayed(() -> {
@@ -986,7 +1057,7 @@ final class NavigationBridge {
                         if (m == null) {
                             installingRpk = false;
                             pendingPostInstallVerify = false;
-                            installError = "Band 10 disconnected during verification";
+                            installError = "Watch disconnected during verification";
                             broadcastStatus(false, false, -1, false, "", 0, 0, installError, false);
                             return;
                         }
@@ -1071,7 +1142,7 @@ final class NavigationBridge {
         }
         if (foundOldOmb && !oldNavUninstallSent && xms != null && cachedDid != null) {
             oldNavUninstallSent = true;
-            XposedCtx.log(TAG, "Removing old " + OLD_OMB_NAV_PKG + " from Band 10");
+            XposedCtx.log(TAG, "Removing old " + OLD_OMB_NAV_PKG + " from watch");
             RpkInstaller.uninstallAsync(xms, cachedDid, OLD_OMB_NAV_PKG, oldOmbFp, coreCallback,
                     () -> MAIN.postDelayed(() -> {
                         Object m = resolveModel();
@@ -1085,8 +1156,11 @@ final class NavigationBridge {
             if (verify) installingRpk = false;
             if (reply) {
                 boolean ok = verify && navVc == NavConfig.BAND_APP_VERSION_CODE;
-                String err = (verify && !ok) ? "Band still reports v" + navVc + " (expected v" + NavConfig.BAND_APP_VERSION_CODE + ")" : "";
+                String err = (verify && !ok) ? "Watch still reports v" + navVc + " (expected v" + NavConfig.BAND_APP_VERSION_CODE + ")" : "";
                 broadcastStatus(true, true, navVc, installingRpk, "", 0, 0, err, ok);
+            }
+            if (!verify) {
+                maybeAutoInstallAsync(true, navVc);
             }
             Object model = resolveModel();
             if (model != null) {
@@ -1105,11 +1179,14 @@ final class NavigationBridge {
         }
         navFingerprint = null;
         installedVersionCode = -1;
-        XposedCtx.log(TAG, NavConfig.BAND_APP_PKG + " not installed on band yet (code=" + codeObj + ")");
+        XposedCtx.log(TAG, NavConfig.BAND_APP_PKG + " not installed on watch yet (code=" + codeObj + ")");
         if (verify) installingRpk = false;
         if (reply) {
-            String err = verify ? "Upload sent, but Band 10 does not list the app yet" : "";
+            String err = verify ? "Upload sent, watch has not listed the app yet" : "";
             broadcastStatus(true, false, -1, installingRpk, "", 0, 0, err, false);
+        }
+        if (!verify) {
+            maybeAutoInstallAsync(false, -1);
         }
     }
 
@@ -1231,6 +1308,7 @@ final class NavigationBridge {
             cachedDid = did;
             navFingerprint = null;
             cachedVib259Supported = null;
+            autoInstallTriedVc = -1;
             resetSendCache();
         }
         cachedModel = model;

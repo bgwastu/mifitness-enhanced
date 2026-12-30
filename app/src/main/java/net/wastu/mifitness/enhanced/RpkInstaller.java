@@ -127,7 +127,7 @@ final class RpkInstaller {
     static void installAsync(XmsLookup xms, String did, String pkg, int versionCode,
                              byte[] rpk, Object coreCallback, Listener listener) {
         if (xms == null || !xms.hasCoreClient() || did == null || did.isEmpty()) {
-            String msg = "Band 10 is not connected in Mi Fitness";
+            String msg = "Watch is not connected in Mi Fitness";
             XposedCtx.log(TAG, "Cannot install RPK: " + msg);
             if (listener != null) listener.onDone(false, msg);
             return;
@@ -144,7 +144,7 @@ final class RpkInstaller {
             try {
                 byte[][] parts = buildMassParts(rpk, DEFAULT_CHUNK);
                 int total = parts.length;
-                if (listener != null) listener.onProgress("Preparing Band 10...", 0, total);
+                if (listener != null) listener.onProgress("Preparing watch...", 0, total);
 
                 Object client = xms.coreClientInstance;
                 Method call = xms.coreCallMethod;
@@ -183,7 +183,7 @@ final class RpkInstaller {
                     Thread.sleep(120L);
                 }
                 XposedCtx.log(TAG, "Sent " + total + " mass parts for " + pkg);
-                if (listener != null) listener.onProgress("Verifying install on Band 10...", total, total);
+                if (listener != null) listener.onProgress("Verifying install...", total, total);
                 Thread.sleep(1_200L);
                 if (listener != null) listener.onDone(true, "Upload complete");
             } catch (Throwable t) {

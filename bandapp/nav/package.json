@@ -2,7 +2,7 @@
   "name": "mfe-nav",
   "version": "1.0.0",
   "private": true,
-  "description": "Halo+ Google Maps navigation for Mi Fitness Enhanced on Xiaomi Smart Band 10",
+  "description": "Google Maps navigation for Mi Fitness Enhanced",
   "license": "MIT",
   "scripts": {
     "build": "aiot build",

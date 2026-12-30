@@ -25,8 +25,8 @@ import java.util.Set;
 /**
  * Hooks Google Maps' Wear OS Data Layer bridge inside com.google.android.apps.maps:
  * - Resolves the sender & transport classes via DexKit string anchors (cached per Maps version)
- * - Injects virtual NodeParcelable("mfe-band10") so Maps emits route/guidance automatically
- * - Intercepts sends to "mfe-band10" (never hits Play Services) and forwards decoded state
+ * - Injects virtual NodeParcelable("mfe-watch") so Maps emits route/guidance automatically
+ * - Intercepts sends to "mfe-watch" (never hits Play Services) and forwards decoded state
  *   directly to Mi Fitness (:device) via explicit non-ordered Intent (zero bridge app).
  */
 final class MapsWearHook {
@@ -34,8 +34,8 @@ final class MapsWearHook {
     private static final String TAG = "MiFitnessEnhanced/MapsWear";
     private static final String MI_FITNESS_PKG = "com.xiaomi.wearable";
     private static final String NODE_CLASS = "com.google.android.gms.wearable.internal.NodeParcelable";
-    static final String VIRTUAL_NODE_ID = "mfe-band10";
-    static final String VIRTUAL_NODE_NAME = "Smart Band 10";
+    static final String VIRTUAL_NODE_ID = "mfe-watch";
+    static final String VIRTUAL_NODE_NAME = "Mi Fitness Watch";
 
     static final String ACTION_ROUTE = "net.wastu.mifitness.enhanced.MAPS_ROUTE";
     static final String ACTION_GUIDANCE = "net.wastu.mifitness.enhanced.MAPS_GUIDANCE";

@@ -1,8 +1,8 @@
 export const DESIGN_W = 212
 export const DESIGN_H = 520
 
-const MIN_H = 500
-const MAX_H = 600
+const MIN_H = 212
+const MAX_H = 620
 
 export function readPageHeight(device, onHeight) {
   if (!device || typeof device.getInfo !== 'function') return
