@@ -1,7 +1,10 @@
 package net.wastu.mifitness.enhanced;
 
 import android.app.Application;
+import android.app.BroadcastOptions;
 import android.content.Intent;
+import android.os.Build;
+import android.os.Bundle;
 
 import org.luckypray.dexkit.DexKitBridge;
 import org.luckypray.dexkit.query.FindClass;
@@ -215,7 +218,7 @@ final class MapsWearHook {
                 i.putExtra("destLat", r.destLat);
                 i.putExtra("destLng", r.destLng);
                 i.putExtra("poly", r.flatLatLng);
-                app.sendBroadcast(i);
+                sendShared(app, i);
                 XposedCtx.log(TAG, "Sent route (" + (r.flatLatLng.length / 2) + " pts) to Mi Fitness");
             } else if ("/navigation_guidance".equals(path)) {
                 MapsProtoDecoder.GuidanceData g = MapsProtoDecoder.decodeGuidance(data);
@@ -243,16 +246,25 @@ final class MapsWearHook {
                 if (changed && g.iconPng != null && g.iconPng.length <= 16_384) {
                     i.putExtra("icon", g.iconPng);
                 }
-                app.sendBroadcast(i);
+                sendShared(app, i);
             } else if ("/navigation_stopped".equals(path)) {
                 lastInstruction = "";
                 lastGuidanceAt = 0L;
                 Intent i = new Intent(ACTION_STOPPED).setPackage(MI_FITNESS_PKG);
-                app.sendBroadcast(i);
+                sendShared(app, i);
                 XposedCtx.log(TAG, "Sent stopped to Mi Fitness");
             }
         } catch (Throwable t) {
             XposedCtx.logErr(TAG, "dispatch failed for " + path, t);
+        }
+    }
+
+    private static void sendShared(Application app, Intent intent) {
+        if (Build.VERSION.SDK_INT >= 34) {
+            Bundle opts = BroadcastOptions.makeBasic().setShareIdentityEnabled(true).toBundle();
+            app.sendBroadcast(intent, null, opts);
+        } else {
+            app.sendBroadcast(intent);
         }
     }
 

@@ -1,9 +1,11 @@
 package net.wastu.mifitness.enhanced;
 
 import android.app.Activity;
+import android.app.BroadcastOptions;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.graphics.Color;
+import android.os.Build;
 import android.os.Bundle;
 import android.view.ViewGroup;
 import android.widget.Button;
@@ -153,7 +155,12 @@ public class SettingsActivity extends Activity {
             i.putExtra("rpk", out.toByteArray());
             i.putExtra("pkg", NavConfig.BAND_APP_PKG);
             i.putExtra("vc", NavConfig.BAND_APP_VERSION_CODE);
-            sendBroadcast(i);
+            if (Build.VERSION.SDK_INT >= 34) {
+                Bundle opts = BroadcastOptions.makeBasic().setShareIdentityEnabled(true).toBundle();
+                sendBroadcast(i, null, opts);
+            } else {
+                sendBroadcast(i);
+            }
             statusText.setText("Sent mfe-nav.rpk to Mi Fitness (check band)");
         } catch (Throwable t) {
             statusText.setText("RPK install trigger failed: " + t.getMessage());

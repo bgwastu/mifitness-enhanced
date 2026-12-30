@@ -12,6 +12,7 @@ import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.Icon;
+import android.os.Binder;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
@@ -864,12 +865,13 @@ final class NavigationBridge {
 
     private static Object makeCoreCallback(ClassLoader cl) {
         if (xms.coreCallbackClass == null) return null;
+        final Binder dummyBinder = new Binder();
         return Proxy.newProxyInstance(cl, new Class<?>[]{xms.coreCallbackClass}, (proxy, method, args) -> {
             String name = method.getName();
             if ("toString".equals(name)) return "NavCoreCb";
             if ("hashCode".equals(name)) return System.identityHashCode(proxy);
             if ("equals".equals(name)) return proxy == args[0];
-            if ("asBinder".equals(name)) return null;
+            if ("asBinder".equals(name)) return dummyBinder;
             if ("onCallback".equals(name) && args != null && args.length > 0 && args[0] != null) {
                 XposedCtx.log(TAG, "core onCallback=" + args[0]);
             }
