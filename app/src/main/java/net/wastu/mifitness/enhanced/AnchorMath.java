@@ -217,6 +217,7 @@ final class AnchorMath {
         final double projLng;
         final double crossTrackM;
         final double routeBearingDeg;
+        final double segBearingDeg;
         final int nextTurnDistM;
         final int nextTurnIdx;
         final double nextTurnAngleDeg;
@@ -224,13 +225,14 @@ final class AnchorMath {
         final double remainingMeters;
 
         RouteInfo(int segIdx, double projLat, double projLng, double crossTrackM,
-                  double routeBearingDeg, int nextTurnDistM, int nextTurnIdx,
+                  double routeBearingDeg, double segBearingDeg, int nextTurnDistM, int nextTurnIdx,
                   double nextTurnAngleDeg, String secondTurnCue, double remainingMeters) {
             this.segIdx = segIdx;
             this.projLat = projLat;
             this.projLng = projLng;
             this.crossTrackM = crossTrackM;
             this.routeBearingDeg = routeBearingDeg;
+            this.segBearingDeg = segBearingDeg;
             this.nextTurnDistM = nextTurnDistM;
             this.nextTurnIdx = nextTurnIdx;
             this.nextTurnAngleDeg = nextTurnAngleDeg;
@@ -285,6 +287,13 @@ final class AnchorMath {
             targetLng = flat[li * 2 + 1];
         }
         double routeBrg = bearingDeg(bestProjLat, bestProjLng, targetLat, targetLng);
+        double curSegLen = distanceMeters(
+                flat[bestSeg * 2], flat[bestSeg * 2 + 1],
+                flat[(bestSeg + 1) * 2], flat[(bestSeg + 1) * 2 + 1]);
+        double segBrg = curSegLen >= 5.0
+                ? bearingDeg(flat[bestSeg * 2], flat[bestSeg * 2 + 1],
+                        flat[(bestSeg + 1) * 2], flat[(bestSeg + 1) * 2 + 1])
+                : routeBrg;
 
         // Scan forward from projected point for upcoming turn + optional second "then" turn (25..80 m after).
         int nextTurnIdx = -1;
@@ -334,7 +343,7 @@ final class AnchorMath {
             remMeters += distanceMeters(flat[i * 2], flat[i * 2 + 1], flat[(i + 1) * 2], flat[(i + 1) * 2 + 1]);
         }
         return new RouteInfo(bestSeg, bestProjLat, bestProjLng, crossTrackM,
-                routeBrg, nextTurnDistM, nextTurnIdx, nextTurnAngle, secondCue, remMeters);
+                routeBrg, segBrg, nextTurnDistM, nextTurnIdx, nextTurnAngle, secondCue, remMeters);
     }
 
     static double macroTurnAngle(double[] flat, int n, int idx, double backM, double fwdM) {

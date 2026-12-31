@@ -103,9 +103,11 @@ public class NavigationCoreTest {
         assertEquals("r", AnchorMath.cueForTurnAngle(rb.nextTurnAngleDeg));
         assertEquals("", rb.secondTurnCue);
 
-        // Normal left turn.
+        // Normal left turn: segBearingDeg stays locked north (0 deg) until passing the corner.
         double[] left = {lat0, lng0, lat0 + dLat(80), lng0, lat0 + dLat(80), lng0 + dLng(lat0, -60)};
-        assertEquals("l", AnchorMath.cueForTurnAngle(AnchorMath.analyzeRoute(left, lat0 + dLat(10), lng0).nextTurnAngleDeg));
+        AnchorMath.RouteInfo li = AnchorMath.analyzeRoute(left, lat0 + dLat(70), lng0);
+        assertEquals("l", AnchorMath.cueForTurnAngle(li.nextTurnAngleDeg));
+        assertEquals(0.0, li.segBearingDeg, 1.0);
 
         // U-turn.
         double[] uturn = {lat0, lng0, lat0 + dLat(80), lng0, lat0 + dLat(86), lng0 + dLng(lat0, 10), lat0, lng0 + dLng(lat0, 10)};
