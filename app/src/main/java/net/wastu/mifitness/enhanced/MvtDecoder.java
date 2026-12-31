@@ -74,7 +74,8 @@ final class MvtDecoder {
     private MvtDecoder() {
     }
 
-    static TileData decode(byte[] data, int z, int x, int y) {
+    // Synchronized: the varint cursor (nextPos) is static, and fetch + render threads both decode.
+    static synchronized TileData decode(byte[] data, int z, int x, int y) {
         if (data == null || data.length == 0) return null;
         TileData tile = new TileData(z, x, y, 4096);
         int pos = 0;
@@ -201,11 +202,10 @@ final class MvtDecoder {
             pos = nextPos;
             int fn = tag >>> 3;
             int wt = tag & 7;
-            if (wt == 0) {
-                int v = readVarint32(data, pos, end);
-                if (v < 0) return;
+            if (fn == 3 && wt == 0) {
+                geomType = readVarint32(data, pos, end);
+                if (geomType < 0) return;
                 pos = nextPos;
-                if (fn == 3) geomType = v;
             } else if (wt == 2) {
                 int len = readVarint32(data, pos, end);
                 if (len < 0 || nextPos + len > end) return;
@@ -295,7 +295,7 @@ final class MvtDecoder {
         if (cls.startsWith("trunk")) return ROAD_TRUNK;
         if (cls.startsWith("primary")) return ROAD_PRIMARY;
         if (cls.startsWith("secondary")) return ROAD_SECONDARY;
-        if (cls.startsWith("tertiary") || "busway".equals(cls) || "bridge".equals(cls)) return ROAD_TERTIARY;
+        if (cls.startsWith("tertiary") || "bridge".equals(cls)) return ROAD_TERTIARY;
         if (cls.startsWith("minor")) return ROAD_MINOR;
         if ("service".equals(cls)) return ROAD_SERVICE;
         if ("path".equals(cls) || "track".equals(cls)) return ROAD_PATH;

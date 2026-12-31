@@ -259,6 +259,38 @@ public class NavigationCoreTest {
         ProtoWriter.vibrationPlay(Collections.emptyList());
     }
 
+    /** Real OSM feature ids exceed 32 bits; reading them as int used to drop about half of all roads. */
+    @Test
+    public void mvtDecoderKeepsFeaturesWithLargeIds() {
+        byte[] geom = {9, 0, 0, 10, 20, 0}; // MoveTo(0,0), LineTo(10,0)
+        for (long id : new long[]{7L, 4_724_321_872L, 13_086_633_081L, 1L << 45}) {
+            byte[] feature = concat(varintField(1, id), msg(2, new byte[]{0, 0}), varintField(3, 2), msg(4, geom));
+            byte[] layer = concat(str(1, "transportation"), msg(2, feature), str(3, "class"), msg(4, str(1, "primary")));
+            MvtDecoder.TileData td = MvtDecoder.decode(msg(3, layer), 14, 0, 0);
+            assertEquals("id " + id, 1, td.roads.size());
+            assertArrayEquals(new int[]{0, 0, 10, 0}, td.roads.get(0).coords);
+        }
+    }
+
+    @Test
+    public void squareTurnRemovesJunctionOvershootOnly() {
+        AnchorMath.Point[] kinked = {
+                new AnchorMath.Point(100, 300), new AnchorMath.Point(100, 100),
+                new AnchorMath.Point(91, 110), new AnchorMath.Point(74, 112),
+                new AnchorMath.Point(0, 112), new AnchorMath.Point(-50, 112)};
+        int[] idx = {1};
+        AnchorMath.Point[] out = MapRenderer.squareTurn(kinked, 0, idx);
+        assertEquals(1, idx[0]);
+        assertEquals(100, out[1].x, 0.01);
+        assertEquals(112, out[1].y, 0.01);
+        assertEquals(74, out[2].x, 0.01); // already on the outgoing road, kept
+
+        AnchorMath.Point[] uTurn = {
+                new AnchorMath.Point(100, 300), new AnchorMath.Point(100, 100),
+                new AnchorMath.Point(80, 100), new AnchorMath.Point(80, 200), new AnchorMath.Point(80, 300)};
+        assertSame(uTurn, MapRenderer.squareTurn(uTurn, 0, new int[]{1}));
+    }
+
     private static byte[] concat(byte[]... parts) {
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         for (byte[] p : parts) out.write(p, 0, p.length);
