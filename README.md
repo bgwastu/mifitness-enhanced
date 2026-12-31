@@ -3,7 +3,7 @@
 Xposed module for Mi Fitness (`com.xiaomi.wearable`). Adds Google Maps navigation, alarm/timer sync, and telemetry blocking with no companion app.
 
 <p>
-  <img src="docs/band-nav.png" height="300" alt="Watch navigation dark and light preview" />
+  <img src="docs/band-nav.gif" height="300" alt="Watch navigation running in dark and light mode" />
   &nbsp;&nbsp;
   <img src="docs/app.png" height="240" alt="App status dark and light preview" />
 </p>
