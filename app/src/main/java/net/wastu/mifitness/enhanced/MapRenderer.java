@@ -20,7 +20,7 @@ import java.util.Set;
 
 /**
  * Dual-theme (dark/light) 212x420 heading-up / route-up vector-map JPEG renderer styled after
- * Google Maps (parks, water, buildings, thin paths, flat blue-gray roads without outlines,
+ * Google Maps (parks, water, buildings, flat blue-gray roads without outlines,
  * outlined blue active route, muted gray traveled trail, directional turn arrow, and labels).
  */
 final class MapRenderer {
@@ -32,7 +32,6 @@ final class MapRenderer {
         final int water;
         final int building;
         final int grid;
-        final int path;
         final int service;
         final int minor;
         final int tertiary;
@@ -51,7 +50,6 @@ final class MapRenderer {
         final int labelHalo;
 
         Palette(int land, int landuse, int park, int water, int building, int grid,
-                int path,
                 int service, int minor, int tertiary, int secondary, int primary,
                 int traveledCasing, int routeTraveled, int routeCasing, int routeCore,
                 int turnArrow, int turnHalo, int pin, int pinCasing, int pinDot,
@@ -62,7 +60,6 @@ final class MapRenderer {
             this.water = water;
             this.building = building;
             this.grid = grid;
-            this.path = path;
             this.service = service;
             this.minor = minor;
             this.tertiary = tertiary;
@@ -84,7 +81,6 @@ final class MapRenderer {
 
     static final Palette DARK = new Palette(
             0xFF161C24, 0xFF1A212A, 0xFF17352C, 0xFF0E3350, 0xFF212A35, 0xFF1C232B,
-            0xFF2C5548,
             0xFF3A4858, 0xFF435366, 0xFF4B5D72, 0xFF4B5D72, 0xFF566A82,
             0xFF232B34, 0xFF8793A1, 0xFF12489C, 0xFF4DA3FF,
             0xFFFFFFFF, 0xFF0B2F6B, 0xFFEA4335, 0xFF090D11, 0xFFFFFFFF,
@@ -93,7 +89,6 @@ final class MapRenderer {
     // Land, park, water, building and road colors sampled from Google Maps' light style.
     static final Palette LIGHT = new Palette(
             0xFFF7F6F6, 0xFFF2F2F2, 0xFFCBEFD6, 0xFFA0D7EA, 0xFFE7E8EB, 0xFFE2E5E8,
-            0xFF91CAB1,
             0xFFBDC9D5, 0xFFBDC9D5, 0xFFB5C1CF, 0xFFB5C1CF, 0xFFADB9C9,
             0xFF66717E, 0xFF8894A2, 0xFF1558B0, 0xFF4285F4,
             0xFFFFFFFF, 0xFF0D3E8A, 0xFFD93025, 0xFFFFFFFF, 0xFFFFFFFF,
@@ -263,12 +258,6 @@ final class MapRenderer {
 
         fillPaint.setColor(pal.building);
         for (TilePlacement tp : tiles) drawPolys(c, tp.tile.buildings, tp.matrix);
-
-        strokePaint.setColor(pal.path);
-        strokePaint.setStrokeWidth(1.5f);
-        for (TilePlacement tp : tiles) {
-            drawLines(c, tp.tile.roads, tp.matrix, MvtDecoder.ROAD_PATH, MvtDecoder.ROAD_PATH);
-        }
 
         int[] colors = {pal.service, pal.minor, pal.tertiary, pal.secondary, pal.primary};
         for (int b = 0; b < colors.length; b++) {
