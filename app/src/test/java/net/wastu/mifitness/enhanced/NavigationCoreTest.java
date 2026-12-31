@@ -156,6 +156,10 @@ public class NavigationCoreTest {
         assertEquals(Collections.singletonList(600), IconClassifier.patternFor(IconClassifier.Maneuver.DESTINATION));
         assertEquals(Collections.singletonList(550), IconClassifier.OFF_ROUTE_PATTERN);
 
+        assertEquals("Museum", MapRenderer.cleanLabel("Jalan Museum"));
+        assertEquals("Sudirman", MapRenderer.cleanLabel("Jl. Sudirman"));
+        assertEquals(1.25f, MapRenderer.roadScaleForMpp(0.5), 1e-4f);
+        assertEquals(0.70f, MapRenderer.roadScaleForMpp(2.4), 1e-4f);
         assertTrue(IconClassifier.isArrivalText("Arrived"));
         assertTrue(IconClassifier.isArrivalText("Tiba"));
         assertTrue(IconClassifier.isArrivalText("Sampai di tujuan"));
@@ -185,8 +189,11 @@ public class NavigationCoreTest {
 
         byte[] payload = new byte[6400];
         for (int i = 0; i < payload.length; i++) payload[i] = (byte) (i * 31);
-        List<String> chunks = SparseMapProtocol.buildImageChunks(42L, payload, a);
+        List<String> chunks = SparseMapProtocol.buildImageChunks(42L, payload, a, false);
         assertTrue(chunks.size() >= 2);
+        assertTrue(chunks.get(0).contains("\"th\":0"));
+        List<String> lightChunks = SparseMapProtocol.buildImageChunks(43L, payload, a, true);
+        assertTrue(lightChunks.get(0).contains("\"th\":1"));
         ByteArrayOutputStream reassembled = new ByteArrayOutputStream();
         for (String c : chunks) {
             int s = c.indexOf("\"d\":\"") + 5;

@@ -2,7 +2,6 @@ package net.wastu.mifitness.enhanced;
 
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
-import android.graphics.Color;
 import android.graphics.Matrix;
 import android.graphics.Paint;
 import android.graphics.Path;
@@ -18,39 +17,75 @@ import java.util.List;
 import java.util.Set;
 
 /**
- * Pure OLED black 212x720 heading-up / route-up vector-map JPEG renderer.
- * Drops buildings/landuse/paths so the blue active route, directional white turn arrow,
- * red destination pin, and bezel-safe street labels read clearly at a glance.
+ * Dual-theme (dark/light) 212x420 heading-up / route-up vector-map JPEG renderer.
+ * Neutral road greys stay strictly dimmer (dark) or lighter (light) than the route so
+ * the active corridor, directional turn arrow, destination pin, and labels lead at a glance.
  */
 final class MapRenderer {
 
-    private static final int BG_COLOR = Color.parseColor("#000000");
-    private static final int PARK_COLOR = Color.parseColor("#141414");
-    private static final int WATER_COLOR = Color.parseColor("#0c1a24");
-    private static final int GRID_COLOR = Color.parseColor("#161616");
+    static final class Palette {
+        final int land;
+        final int park;
+        final int water;
+        final int grid;
+        final int service;
+        final int minor;
+        final int tertiary;
+        final int secondary;
+        final int primary;
+        final int routeCasing;
+        final int routeCore;
+        final int turnArrow;
+        final int turnHalo;
+        final int pin;
+        final int pinDot;
+        final int label;
+        final int labelHalo;
 
-    private static final int ROAD_SERVICE_COLOR = Color.parseColor("#484848");
-    private static final int ROAD_MINOR_COLOR = Color.parseColor("#686868");
-    private static final int ROAD_TERTIARY_COLOR = Color.parseColor("#828282");
-    private static final int ROAD_SECONDARY_COLOR = Color.parseColor("#9c9c9c");
-    private static final int ROAD_PRIMARY_COLOR = Color.parseColor("#b5b5b5");
+        Palette(int land, int park, int water, int grid,
+                int service, int minor, int tertiary, int secondary, int primary,
+                int routeCasing, int routeCore, int turnArrow, int turnHalo,
+                int pin, int pinDot, int label, int labelHalo) {
+            this.land = land;
+            this.park = park;
+            this.water = water;
+            this.grid = grid;
+            this.service = service;
+            this.minor = minor;
+            this.tertiary = tertiary;
+            this.secondary = secondary;
+            this.primary = primary;
+            this.routeCasing = routeCasing;
+            this.routeCore = routeCore;
+            this.turnArrow = turnArrow;
+            this.turnHalo = turnHalo;
+            this.pin = pin;
+            this.pinDot = pinDot;
+            this.label = label;
+            this.labelHalo = labelHalo;
+        }
+    }
 
-    private static final int ROUTE_CASING = Color.parseColor("#000000");
-    private static final int ROUTE_CORE = Color.parseColor("#4da3ff");
-    private static final int ROUTE_TRAVELED = Color.parseColor("#333333");
-    private static final int TURN_ARROW_COLOR = Color.parseColor("#f5f7fa");
-    private static final int DEST_PIN_COLOR = Color.parseColor("#ea4335");
-    private static final int DEST_PIN_DARK = Color.parseColor("#8e1111");
+    static final Palette DARK = new Palette(
+            0xFF000000, 0xFF141414, 0xFF0D2130, 0xFF181818,
+            0xFF424242, 0xFF5E5E5E, 0xFF6E6E6E, 0xFF7D7D7D, 0xFF8D8D8D,
+            0xFF000000, 0xFF4DA3FF, 0xFFFFFFFF, 0xFF000000,
+            0xFFEA4335, 0xFFFFFFFF, 0xFFE6E8EB, 0xFF000000);
+
+    static final Palette LIGHT = new Palette(
+            0xFFF4F4F4, 0xFFE6EBE6, 0xFFBFD6E8, 0xFFE2E4E7,
+            0xFFD4D4D4, 0xFFBDBDBD, 0xFFAEAEAE, 0xFF9F9F9F, 0xFF909090,
+            0xFFFFFFFF, 0xFF0B5FE0, 0xFFFFFFFF, 0xFF062E78,
+            0xFFD93025, 0xFFFFFFFF, 0xFF1C1E21, 0xFFFFFFFF);
 
     private static final int JPEG_QUALITY_HIGH = 34;
     private static final int JPEG_QUALITY_MED = 26;
     private static final int JPEG_QUALITY_LOW = 20;
     private static final int JPEG_SOFT_CAP = 12_000;
     private static final int JPEG_HARD_CAP = 18_000;
-    private static final int MAX_LABELS = 6;
-    private static final float MAX_LABEL_WIDTH = 140f;
-    private static final float LABEL_SIDE_MARGIN = 20f;
-    private static final float LABEL_TOP_MIN = 44f;
+    private static final int MAX_LABELS = 3;
+    private static final float MAX_LABEL_WIDTH = 152f;
+    private static final float LABEL_SIDE_MARGIN = 8f;
 
     private final MapTileStore tileStore = new MapTileStore();
     private final Paint fillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -64,15 +99,14 @@ final class MapRenderer {
         strokePaint.setStrokeCap(Paint.Cap.ROUND);
         strokePaint.setStrokeJoin(Paint.Join.ROUND);
 
-        labelFill.setColor(Color.parseColor("#d1d5db"));
-        labelFill.setTextSize(15f);
+        labelFill.setTextSize(17f);
         labelFill.setFakeBoldText(true);
         labelFill.setTextAlign(Paint.Align.CENTER);
 
-        labelHalo.setColor(Color.parseColor("#000000"));
         labelHalo.setStyle(Paint.Style.STROKE);
         labelHalo.setStrokeWidth(4.0f);
-        labelHalo.setTextSize(15f);
+        labelHalo.setStrokeJoin(Paint.Join.ROUND);
+        labelHalo.setTextSize(17f);
         labelHalo.setFakeBoldText(true);
         labelHalo.setTextAlign(Paint.Align.CENTER);
     }
@@ -92,24 +126,26 @@ final class MapRenderer {
     }
 
     RenderResult render(AnchorMath.Anchor anchor, double[] flatLatLng,
-                        double userLat, double userLng, Runnable onTileReady) {
+                        double userLat, double userLng,
+                        int visTop, int visBot, boolean light, Runnable onTileReady) {
+        Palette pal = light ? LIGHT : DARK;
         Bitmap bmp = Bitmap.createBitmap(AnchorMath.IMG_W, AnchorMath.IMG_H, Bitmap.Config.ARGB_8888);
         Canvas c = new Canvas(bmp);
-        c.drawColor(BG_COLOR);
+        c.drawColor(pal.land);
 
         float roadScale = roadScaleForMpp(anchor.mpp);
         List<TilePlacement> tiles = loadTilesForViewport(anchor, onTileReady);
         if (tiles.isEmpty()) {
-            drawFallbackGrid(c);
+            drawFallbackGrid(c, pal);
         } else {
-            drawVectorLayers(c, tiles, roadScale);
+            drawVectorLayers(c, tiles, pal, roadScale);
         }
 
         List<RectF> reserved = new ArrayList<>();
-        drawRoute(c, anchor, flatLatLng, userLat, userLng, roadScale, reserved);
+        drawRoute(c, anchor, flatLatLng, userLat, userLng, pal, roadScale, reserved);
 
         if (!tiles.isEmpty()) {
-            drawLabels(c, tiles, reserved);
+            drawLabels(c, tiles, pal, visTop, visBot, reserved);
         }
 
         byte[] jpg = compress(bmp, JPEG_QUALITY_HIGH);
@@ -136,7 +172,6 @@ final class MapRenderer {
             if (ty < minY) minY = ty;
             if (ty > maxY) maxY = ty;
         }
-        // Up to 9 tiles (3x3) so 2.4 m/px highway zoom does not leave blank edges.
         if ((maxX - minX + 1) * (maxY - minY + 1) > 9) {
             minX = MapTileStore.lonToTileX(a.clng, MapTileStore.ZOOM);
             maxX = minX;
@@ -171,28 +206,28 @@ final class MapRenderer {
         return m;
     }
 
-    // Scale widths by zoom so city streets read thick at 0.5-0.8 m/px without crowding dense tiles at 1.6-2.4.
-    private static float roadScaleForMpp(double mpp) {
+    // Cap zoom scale at 1.25 so route blue stays wider than zoomed-in city streets.
+    static float roadScaleForMpp(double mpp) {
         if (mpp <= 0.0) return 1.0f;
-        return Math.max(0.70f, Math.min(1.45f, 0.8f / (float) mpp));
+        return Math.max(0.70f, Math.min(1.25f, 0.8f / (float) mpp));
     }
 
-    private void drawVectorLayers(Canvas c, List<TilePlacement> tiles, float roadScale) {
-        fillPaint.setColor(PARK_COLOR);
+    private void drawVectorLayers(Canvas c, List<TilePlacement> tiles, Palette pal, float roadScale) {
+        fillPaint.setColor(pal.park);
         for (TilePlacement tp : tiles) drawPolys(c, tp.tile.parks, tp.matrix);
 
-        fillPaint.setColor(WATER_COLOR);
+        fillPaint.setColor(pal.water);
         for (TilePlacement tp : tiles) drawPolys(c, tp.tile.water, tp.matrix);
 
-        strokePaint.setColor(WATER_COLOR);
+        strokePaint.setColor(pal.water);
         strokePaint.setStrokeWidth(2.0f);
         for (TilePlacement tp : tiles) drawLines(c, tp.tile.waterways, tp.matrix, 0);
 
-        drawRoadBand(c, tiles, MvtDecoder.ROAD_SERVICE, MvtDecoder.ROAD_SERVICE, ROAD_SERVICE_COLOR, 5.5f * roadScale);
-        drawRoadBand(c, tiles, MvtDecoder.ROAD_MINOR, MvtDecoder.ROAD_MINOR, ROAD_MINOR_COLOR, 10.0f * roadScale);
-        drawRoadBand(c, tiles, MvtDecoder.ROAD_TERTIARY, MvtDecoder.ROAD_TERTIARY, ROAD_TERTIARY_COLOR, 13.0f * roadScale);
-        drawRoadBand(c, tiles, MvtDecoder.ROAD_SECONDARY, MvtDecoder.ROAD_SECONDARY, ROAD_SECONDARY_COLOR, 15.5f * roadScale);
-        drawRoadBand(c, tiles, MvtDecoder.ROAD_PRIMARY, MvtDecoder.ROAD_MOTORWAY, ROAD_PRIMARY_COLOR, 17.5f * roadScale);
+        drawRoadBand(c, tiles, MvtDecoder.ROAD_SERVICE, MvtDecoder.ROAD_SERVICE, pal.service, 5.5f * roadScale);
+        drawRoadBand(c, tiles, MvtDecoder.ROAD_MINOR, MvtDecoder.ROAD_MINOR, pal.minor, 10.0f * roadScale);
+        drawRoadBand(c, tiles, MvtDecoder.ROAD_TERTIARY, MvtDecoder.ROAD_TERTIARY, pal.tertiary, 13.0f * roadScale);
+        drawRoadBand(c, tiles, MvtDecoder.ROAD_SECONDARY, MvtDecoder.ROAD_SECONDARY, pal.secondary, 15.5f * roadScale);
+        drawRoadBand(c, tiles, MvtDecoder.ROAD_PRIMARY, MvtDecoder.ROAD_MOTORWAY, pal.primary, 17.5f * roadScale);
     }
 
     private void drawRoadBand(Canvas c, List<TilePlacement> tiles,
@@ -249,8 +284,8 @@ final class MapRenderer {
         return p;
     }
 
-    private void drawFallbackGrid(Canvas c) {
-        strokePaint.setColor(GRID_COLOR);
+    private void drawFallbackGrid(Canvas c, Palette pal) {
+        strokePaint.setColor(pal.grid);
         strokePaint.setStrokeWidth(1f);
         for (int x = 26; x < AnchorMath.IMG_W; x += 40) {
             c.drawLine(x, 0, x, AnchorMath.IMG_H, strokePaint);
@@ -261,7 +296,9 @@ final class MapRenderer {
     }
 
     private void drawRoute(Canvas c, AnchorMath.Anchor anchor, double[] flat,
-                           double userLat, double userLng, float roadScale, List<RectF> reserved) {
+                           double userLat, double userLng, Palette pal, float roadScale, List<RectF> reserved) {
+        // Reserve puck box even if route is absent.
+        reserved.add(new RectF(anchor.rx - 24f, anchor.ry - 24f, anchor.rx + 24f, anchor.ry + 24f));
         if (flat == null || flat.length < 4) return;
         int n = flat.length / 2;
         AnchorMath.Point[] pts = new AnchorMath.Point[n];
@@ -275,20 +312,7 @@ final class MapRenderer {
                 ? AnchorMath.project(anchor, info.projLat, info.projLng)
                 : pts[0];
 
-        // Traveled tail behind projected point in muted neutral gray.
-        if (splitSeg > 0 || (pts[0].x != proj.x || pts[0].y != proj.y)) {
-            Path done = new Path();
-            done.moveTo((float) pts[0].x, (float) pts[0].y);
-            for (int i = 1; i <= splitSeg && i < n; i++) {
-                done.lineTo((float) pts[i].x, (float) pts[i].y);
-            }
-            done.lineTo((float) proj.x, (float) proj.y);
-            strokePaint.setColor(ROUTE_TRAVELED);
-            strokePaint.setStrokeWidth(Math.max(5.0f, 7.0f * roadScale));
-            c.drawPath(done, strokePaint);
-        }
-
-        // Active upcoming route: start 6 px ahead with BUTT cap; drop tiny stub under 10 px so blue never shows in the chevron.
+        // No travelled line: the road underneath stays clean instead of showing a dark cut.
         Path active = new Path();
         double rem = 0.0;
         AnchorMath.Point prevPt = proj;
@@ -320,123 +344,149 @@ final class MapRenderer {
             }
             if (!started) drawActive = false;
         }
+
+        // Reserve boxes every 12 px along the projected active route segments.
+        AnchorMath.Point rp = proj;
         for (int i = splitSeg + 1; i < n; i++) {
-            if (inView(pts[i])) {
-                reserved.add(new RectF((float) pts[i].x - 10f, (float) pts[i].y - 10f,
-                        (float) pts[i].x + 10f, (float) pts[i].y + 10f));
-            }
+            reserveSegment(rp, pts[i], 12f, reserved);
+            rp = pts[i];
         }
+
         if (drawActive) {
+            float coreW = Math.max(12.0f, 15.0f * roadScale);
             strokePaint.setStrokeCap(Paint.Cap.BUTT);
-            strokePaint.setColor(ROUTE_CASING);
-            strokePaint.setStrokeWidth(16.0f);
+            strokePaint.setColor(pal.routeCasing);
+            strokePaint.setStrokeWidth(coreW + 5.0f);
             c.drawPath(active, strokePaint);
-            strokePaint.setColor(ROUTE_CORE);
-            strokePaint.setStrokeWidth(12.0f);
+            strokePaint.setColor(pal.routeCore);
+            strokePaint.setStrokeWidth(coreW);
             c.drawPath(active, strokePaint);
             strokePaint.setStrokeCap(Paint.Cap.ROUND);
         }
 
-        // Directional white turn arrow along the route at the upcoming turn.
         if (info != null && info.nextTurnIdx > 0 && info.nextTurnIdx < n - 1) {
-            drawTurnArrow(c, pts, info.nextTurnIdx, reserved);
+            drawTurnArrow(c, pts, info.nextTurnIdx, pal, reserved);
         }
 
-        // Destination red teardrop pin scaled 1.3x.
         AnchorMath.Point last = pts[n - 1];
         if (last.x >= -18 && last.x <= AnchorMath.IMG_W + 18
                 && last.y >= -18 && last.y <= AnchorMath.IMG_H + 18) {
-            drawDestinationPin(c, (float) last.x, (float) last.y);
+            drawDestinationPin(c, (float) last.x, (float) last.y, pal);
             reserved.add(new RectF((float) last.x - 18f, (float) last.y - 34f,
                     (float) last.x + 18f, (float) last.y + 4f));
         }
     }
 
-    private void drawTurnArrow(Canvas c, AnchorMath.Point[] pts, int turnIdx, List<RectF> reserved) {
+    private static void reserveSegment(AnchorMath.Point a, AnchorMath.Point b, float pad, List<RectF> reserved) {
+        double len = Math.hypot(b.x - a.x, b.y - a.y);
+        int steps = Math.max(1, (int) Math.ceil(len / 12.0));
+        for (int k = 0; k <= steps; k++) {
+            double f = k / (double) steps;
+            double x = a.x + (b.x - a.x) * f;
+            double y = a.y + (b.y - a.y) * f;
+            if (x >= -pad && x <= AnchorMath.IMG_W + pad && y >= -pad && y <= AnchorMath.IMG_H + pad) {
+                reserved.add(new RectF((float) x - pad, (float) y - pad, (float) x + pad, (float) y + pad));
+            }
+        }
+    }
+
+    private void drawTurnArrow(Canvas c, AnchorMath.Point[] pts, int turnIdx, Palette pal, List<RectF> reserved) {
         AnchorMath.Point turn = pts[turnIdx];
         if (!inView(turn)) return;
-        float preTarget = 28f;
-        float postTarget = 28f;
+        float preTarget = 24f;
+        float postTarget = 32f;
 
-        List<AnchorMath.Point> back = new ArrayList<>();
-        back.add(turn);
-        float acc = 0f;
-        for (int i = turnIdx - 1; i >= 0 && acc < preTarget; i--) {
-            float seg = (float) Math.hypot(back.get(back.size() - 1).x - pts[i].x,
-                    back.get(back.size() - 1).y - pts[i].y);
-            if (seg < 0.5f) continue;
-            if (acc + seg >= preTarget) {
-                float f = (preTarget - acc) / seg;
-                back.add(new AnchorMath.Point(
-                        back.get(back.size() - 1).x + (pts[i].x - back.get(back.size() - 1).x) * f,
-                        back.get(back.size() - 1).y + (pts[i].y - back.get(back.size() - 1).y) * f));
-                break;
-            }
-            back.add(pts[i]);
-            acc += seg;
-        }
-
-        List<AnchorMath.Point> fwd = new ArrayList<>();
-        fwd.add(turn);
-        acc = 0f;
-        for (int i = turnIdx + 1; i < pts.length && acc < postTarget; i++) {
-            float seg = (float) Math.hypot(pts[i].x - fwd.get(fwd.size() - 1).x,
-                    pts[i].y - fwd.get(fwd.size() - 1).y);
-            if (seg < 0.5f) continue;
-            if (acc + seg >= postTarget) {
-                float f = (postTarget - acc) / seg;
-                fwd.add(new AnchorMath.Point(
-                        fwd.get(fwd.size() - 1).x + (pts[i].x - fwd.get(fwd.size() - 1).x) * f,
-                        fwd.get(fwd.size() - 1).y + (pts[i].y - fwd.get(fwd.size() - 1).y) * f));
-                break;
-            }
-            fwd.add(pts[i]);
-            acc += seg;
-        }
-
+        List<AnchorMath.Point> back = walkPoints(pts, turnIdx, -1, preTarget);
+        List<AnchorMath.Point> fwd = walkPoints(pts, turnIdx, 1, postTarget);
         if (back.size() < 2 || fwd.size() < 2) return;
+
+        AnchorMath.Point tip = fwd.get(fwd.size() - 1);
+        AnchorMath.Point prev = fwd.get(fwd.size() - 2);
+        double ang = Math.atan2(tip.y - prev.y, tip.x - prev.x);
+
+        // Trim the butt-capped shaft 12 px short of the tip so it never pokes through the arrowhead.
+        List<AnchorMath.Point> shaftFwd = trimTail(fwd, 12.0);
         Path arrow = new Path();
         AnchorMath.Point start = back.get(back.size() - 1);
         arrow.moveTo((float) start.x, (float) start.y);
         for (int i = back.size() - 2; i >= 0; i--) {
             arrow.lineTo((float) back.get(i).x, (float) back.get(i).y);
         }
-        for (int i = 1; i < fwd.size(); i++) {
-            arrow.lineTo((float) fwd.get(i).x, (float) fwd.get(i).y);
+        for (int i = 1; i < shaftFwd.size(); i++) {
+            arrow.lineTo((float) shaftFwd.get(i).x, (float) shaftFwd.get(i).y);
         }
 
-        AnchorMath.Point tip = fwd.get(fwd.size() - 1);
-        AnchorMath.Point prev = fwd.get(fwd.size() - 2);
-        double ang = Math.atan2(tip.y - prev.y, tip.x - prev.x);
-        float headLen = 12f;
-        double a1 = ang + Math.PI * 0.78;
-        double a2 = ang - Math.PI * 0.78;
+        float headLen = 17f;
+        double a1 = ang + Math.PI * 0.80;
+        double a2 = ang - Math.PI * 0.80;
         Path head = new Path();
         head.moveTo((float) tip.x, (float) tip.y);
         head.lineTo((float) (tip.x + Math.cos(a1) * headLen), (float) (tip.y + Math.sin(a1) * headLen));
         head.lineTo((float) (tip.x + Math.cos(a2) * headLen), (float) (tip.y + Math.sin(a2) * headLen));
         head.close();
 
-        strokePaint.setColor(ROUTE_CASING);
-        strokePaint.setStrokeWidth(8.5f);
+        strokePaint.setStrokeCap(Paint.Cap.BUTT);
+        strokePaint.setColor(pal.turnHalo);
+        strokePaint.setStrokeWidth(9.0f);
         c.drawPath(arrow, strokePaint);
+        strokePaint.setStrokeWidth(3.0f);
         c.drawPath(head, strokePaint);
 
-        strokePaint.setColor(TURN_ARROW_COLOR);
-        strokePaint.setStrokeWidth(5.0f);
+        strokePaint.setColor(pal.turnArrow);
+        strokePaint.setStrokeWidth(6.0f);
         c.drawPath(arrow, strokePaint);
-        fillPaint.setColor(TURN_ARROW_COLOR);
+        fillPaint.setColor(pal.turnArrow);
         c.drawPath(head, fillPaint);
+        strokePaint.setStrokeCap(Paint.Cap.ROUND);
 
-        reserved.add(new RectF((float) turn.x - 16f, (float) turn.y - 16f,
-                (float) turn.x + 16f, (float) turn.y + 16f));
+        reserved.add(new RectF((float) turn.x - 20f, (float) turn.y - 20f,
+                (float) turn.x + 20f, (float) turn.y + 20f));
+    }
+
+    private static List<AnchorMath.Point> walkPoints(AnchorMath.Point[] pts, int startIdx, int dir, float target) {
+        List<AnchorMath.Point> out = new ArrayList<>();
+        out.add(pts[startIdx]);
+        float acc = 0f;
+        for (int i = startIdx + dir; i >= 0 && i < pts.length && acc < target; i += dir) {
+            AnchorMath.Point last = out.get(out.size() - 1);
+            float seg = (float) Math.hypot(pts[i].x - last.x, pts[i].y - last.y);
+            if (seg < 0.5f) continue;
+            if (acc + seg >= target) {
+                float f = (target - acc) / seg;
+                out.add(new AnchorMath.Point(last.x + (pts[i].x - last.x) * f, last.y + (pts[i].y - last.y) * f));
+                break;
+            }
+            out.add(pts[i]);
+            acc += seg;
+        }
+        return out;
+    }
+
+    private static List<AnchorMath.Point> trimTail(List<AnchorMath.Point> pts, double trim) {
+        List<AnchorMath.Point> out = new ArrayList<>(pts);
+        double left = trim;
+        while (out.size() >= 2 && left > 0.0) {
+            int lastIdx = out.size() - 1;
+            AnchorMath.Point a = out.get(lastIdx - 1);
+            AnchorMath.Point b = out.get(lastIdx);
+            double seg = Math.hypot(b.x - a.x, b.y - a.y);
+            if (seg <= left) {
+                out.remove(lastIdx);
+                left -= seg;
+            } else {
+                double f = (seg - left) / seg;
+                out.set(lastIdx, new AnchorMath.Point(a.x + (b.x - a.x) * f, a.y + (b.y - a.y) * f));
+                break;
+            }
+        }
+        return out;
     }
 
     private static boolean inView(AnchorMath.Point p) {
         return p.x >= -14 && p.x <= AnchorMath.IMG_W + 14 && p.y >= -14 && p.y <= AnchorMath.IMG_H + 14;
     }
 
-    private void drawDestinationPin(Canvas c, float x, float y) {
+    private void drawDestinationPin(Canvas c, float x, float y, Palette pal) {
         float s = 1.3f;
         Path pin = new Path();
         pin.moveTo(x, y);
@@ -444,40 +494,56 @@ final class MapRenderer {
         pin.cubicTo(x + 11f * s, y - 24f * s, x + 10f * s, y - 12f * s, x, y);
         pin.close();
 
-        strokePaint.setColor(ROUTE_CASING);
-        strokePaint.setStrokeWidth(3.6f);
+        strokePaint.setColor(pal.routeCasing);
+        strokePaint.setStrokeWidth(4.0f);
         c.drawPath(pin, strokePaint);
-        fillPaint.setColor(DEST_PIN_COLOR);
+        fillPaint.setColor(pal.pin);
         c.drawPath(pin, fillPaint);
-        fillPaint.setColor(DEST_PIN_DARK);
+        fillPaint.setColor(pal.pinDot);
         c.drawCircle(x, y - 14.5f * s, 3.6f * s, fillPaint);
     }
 
-    private void drawLabels(Canvas c, List<TilePlacement> tiles, List<RectF> reserved) {
+    private void drawLabels(Canvas c, List<TilePlacement> tiles, Palette pal,
+                            int visTop, int visBot, List<RectF> reserved) {
+        int vTop = Math.max(0, visTop);
+        int vBot = (visBot > vTop && visBot <= AnchorMath.IMG_H) ? visBot : AnchorMath.IMG_H;
+        boolean fullStadium = (vBot - vTop) >= 280;
+        float topMin = vTop + 48f;
+        float botMax = vBot - 10f;
+
+        labelFill.setColor(pal.label);
+        labelHalo.setColor(pal.labelHalo);
+
         List<LabelCand> cands = new ArrayList<>();
         float[] pt = new float[2];
-        double[] fracs = {0.25, 0.4, 0.5, 0.6, 0.75};
+        double[] fracs = {0.2, 0.35, 0.5, 0.65, 0.8};
         for (TilePlacement tp : tiles) {
             for (MvtDecoder.Feature f : tp.tile.labels) {
                 if (f.label == null || f.coords.length < 4) continue;
-                String text = shorten(f.label);
+                String text = cleanLabel(f.label);
+                if (text.isEmpty()) continue;
                 float textW = labelFill.measureText(text);
                 if (textW > MAX_LABEL_WIDTH) continue;
                 float halfW = textW * 0.5f + 4f;
                 int count = f.coords.length / 2;
+                // Add every valid sample point so a blocked midpoint doesn't discard a clear spot.
                 for (double fr : fracs) {
                     int idx = Math.min(count - 1, Math.max(0, (int) Math.round(fr * (count - 1))));
                     pt[0] = f.coords[idx * 2];
                     pt[1] = f.coords[idx * 2 + 1];
                     tp.matrix.mapPoints(pt);
-                    if (pt[0] < halfW + LABEL_SIDE_MARGIN || pt[0] > AnchorMath.IMG_W - LABEL_SIDE_MARGIN - halfW) {
-                        continue;
+                    if (pt[1] < topMin || pt[1] > botMax) continue;
+                    float sideInset = LABEL_SIDE_MARGIN;
+                    if (fullStadium) {
+                        float screenY = pt[1] - vTop;
+                        float dTop = Math.max(0f, AnchorMath.STADIUM_R - Math.max(0f, screenY - 14f));
+                        float chordHalf = (float) Math.sqrt(Math.max(0.0, AnchorMath.STADIUM_R * AnchorMath.STADIUM_R - dTop * dTop));
+                        sideInset = Math.max(LABEL_SIDE_MARGIN, AnchorMath.STADIUM_R - chordHalf + LABEL_SIDE_MARGIN);
                     }
-                    if (pt[1] < LABEL_TOP_MIN || pt[1] > AnchorMath.IMG_H - 24f) {
+                    if (pt[0] < halfW + sideInset || pt[0] > AnchorMath.IMG_W - sideInset - halfW) {
                         continue;
                     }
                     cands.add(new LabelCand(text, f.kind, pt[0], pt[1], halfW));
-                    break;
                 }
             }
         }
@@ -490,7 +556,7 @@ final class MapRenderer {
         for (LabelCand l : cands) {
             if (drawn >= MAX_LABELS) break;
             if (seen.contains(l.text)) continue;
-            RectF box = new RectF(l.x - l.halfW, l.y - 15f, l.x + l.halfW, l.y + 5f);
+            RectF box = new RectF(l.x - l.halfW, l.y - 16f, l.x + l.halfW, l.y + 5f);
             boolean hit = false;
             for (RectF r : placed) {
                 if (RectF.intersects(r, box)) {
@@ -499,7 +565,6 @@ final class MapRenderer {
                 }
             }
             if (hit) continue;
-            // Record seen only after placement succeeds so blocked duplicates don't hide better spots.
             seen.add(l.text);
             placed.add(box);
             drawn++;
@@ -508,8 +573,11 @@ final class MapRenderer {
         }
     }
 
-    private static String shorten(String s) {
-        return s.replace("Jalan ", "Jl. ").replace("Boulevard", "Blvd").trim();
+    static String cleanLabel(String s) {
+        if (s == null) return "";
+        String r = s.trim().replace("Boulevard", "Blvd");
+        r = r.replaceFirst("(?i)^(?:jl\\.?|jalan)\\s+", "").trim();
+        return r;
     }
 
     private static byte[] compress(Bitmap bmp, int quality) {

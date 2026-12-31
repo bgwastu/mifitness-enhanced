@@ -48,7 +48,7 @@ export function createImgReceiver(fileApi, send, onReady) {
       lastId = m.id
       const parts = []
       for (let k = 0; k < m.n; k++) parts.push(null)
-      cur = { id: m.id, n: m.n, fmt: m.fmt || 'jpg', parts, got: 0, anchor: null }
+      cur = { id: m.id, n: m.n, fmt: m.fmt || 'jpg', th: m.th === 1 ? 1 : 0, parts, got: 0, anchor: null }
     }
     if (!cur.anchor && typeof m.clat === 'number' && typeof m.clng === 'number'
         && typeof m.rx === 'number' && typeof m.ry === 'number'
@@ -88,7 +88,7 @@ export function createImgReceiver(fileApi, send, onReady) {
         buffer: buf,
         success: () => {
           send({ t: 'imgok', id: job.id, bytes: total })
-          if (onReady) onReady(uri, job.anchor)
+          if (onReady) onReady(uri, job.anchor, job.th)
         },
         fail: (d, code) => {
           send({ t: 'imgerr', id: job.id, step: 'write', code: code || -1, msg: 'write fail' })

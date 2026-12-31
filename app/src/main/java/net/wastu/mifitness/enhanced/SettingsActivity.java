@@ -7,17 +7,23 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.res.ColorStateList;
+import android.content.res.Configuration;
 import android.graphics.Color;
+import android.graphics.Insets;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.WindowInsets;
 import android.widget.Button;
+import android.widget.ImageButton;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.ScrollView;
@@ -35,7 +41,7 @@ import java.util.List;
 import io.github.libxposed.service.XposedService;
 import io.github.libxposed.service.XposedServiceHelper;
 
-/** Minimal status UI for Mi Fitness Enhanced (no user options, no clutter). */
+/** Minimal dual-theme status UI for Mi Fitness Enhanced (no clutter, keeps state across refreshes). */
 public class SettingsActivity extends Activity {
 
     static final String ACTION_INSTALL_RPK = "net.wastu.mifitness.enhanced.INSTALL_RPK";
@@ -45,44 +51,79 @@ public class SettingsActivity extends Activity {
     private static final String MI_FITNESS_PKG = "com.xiaomi.wearable";
     private static final String MAPS_PKG = "com.google.android.apps.maps";
 
-    private static final int BG_DARK = Color.parseColor("#0d0f12");
-    private static final int CARD_BG = Color.parseColor("#16191e");
-    private static final int CARD_BORDER = Color.parseColor("#272b33");
-    private static final int DIVIDER = Color.parseColor("#22262e");
-    private static final int TEXT_MAIN = Color.parseColor("#f5f7fa");
-    private static final int TEXT_SUB = Color.parseColor("#9ca3af");
-    private static final int BTN_PRIMARY_BG = Color.parseColor("#f5f7fa");
-    private static final int BTN_PRIMARY_FG = Color.parseColor("#0d0f12");
-    private static final int GREEN_BG = Color.parseColor("#132a21");
-    private static final int GREEN_FG = Color.parseColor("#34d399");
-    private static final int NEUTRAL_BG = Color.parseColor("#22262e");
-    private static final int NEUTRAL_FG = Color.parseColor("#d1d5db");
-    private static final int RED_BG = Color.parseColor("#2d171a");
-    private static final int RED_FG = Color.parseColor("#f87171");
+    private static final class Palette {
+        final int bg;
+        final int card;
+        final int divider;
+        final int text;
+        final int text2;
+        final int neutralBg;
+        final int neutralFg;
+        final int redBg;
+        final int redFg;
+        final int btnBg;
+        final int btnFg;
+        final int switchOn;
 
-    // XposedServiceHelper clears its internal cache after the first registerListener() call,
-    // so hold the bound service process-wide to avoid showing "Inactive" after reopening.
+        Palette(int bg, int card, int divider, int text, int text2,
+                int neutralBg, int neutralFg, int redBg, int redFg,
+                int btnBg, int btnFg, int switchOn) {
+            this.bg = bg;
+            this.card = card;
+            this.divider = divider;
+            this.text = text;
+            this.text2 = text2;
+            this.neutralBg = neutralBg;
+            this.neutralFg = neutralFg;
+            this.redBg = redBg;
+            this.redFg = redFg;
+            this.btnBg = btnBg;
+            this.btnFg = btnFg;
+            this.switchOn = switchOn;
+        }
+    }
+
+    private static final Palette DARK = new Palette(
+            Color.parseColor("#0C0D0E"), Color.parseColor("#17181A"), Color.parseColor("#26282B"),
+            Color.parseColor("#F3F4F6"), Color.parseColor("#A5A9B0"),
+            Color.parseColor("#26282B"), Color.parseColor("#C9CCD1"),
+            Color.parseColor("#30191A"), Color.parseColor("#FF8080"),
+            Color.parseColor("#F3F4F6"), Color.parseColor("#17181A"),
+            Color.parseColor("#1E9E6A"));
+
+    private static final Palette LIGHT = new Palette(
+            Color.parseColor("#F3F4F6"), Color.parseColor("#FFFFFF"), Color.parseColor("#E8EAED"),
+            Color.parseColor("#17181A"), Color.parseColor("#5B6068"),
+            Color.parseColor("#E8EAED"), Color.parseColor("#4B5158"),
+            Color.parseColor("#FBE7E6"), Color.parseColor("#B3261E"),
+            Color.parseColor("#17181A"), Color.parseColor("#FFFFFF"),
+            Color.parseColor("#04724D"));
+
+    // Hold XposedService and last watch status process-wide so theme flips/resumes never flash "Inactive".
     private static volatile XposedService sXposedService;
     private static boolean sListenerRegistered;
     private static WeakReference<SettingsActivity> sCurrent = new WeakReference<>(null);
+    private static boolean sStatusLoaded;
+    private static boolean sBandConnected;
+    private static boolean sAppInstalled;
+    private static int sInstalledVc = -1;
+    private static boolean sInstalling;
+    private static String sStepText = "";
+    private static int sStepCur;
+    private static int sStepMax;
+    private static String sErrorText = "";
 
     private final Handler main = new Handler(Looper.getMainLooper());
     private boolean receiverRegistered;
+    private Palette pal;
+    private LinearLayout statusCard;
+    private LinearLayout toggleCard;
 
-    private boolean statusLoaded;
-    private boolean bandConnected;
-    private boolean appInstalled;
-    private int installedVc = -1;
-    private boolean installing;
-    private String stepText = "";
-    private int stepCur;
-    private int stepMax;
-    private String errorText = "";
-
-    private LinearLayout cardBody;
     private final Runnable queryTimeout = () -> {
-        if (!statusLoaded && !installing) {
-            errorText = "No reply from Mi Fitness";
+        if (!sInstalling) {
+            if (!sStatusLoaded) {
+                sErrorText = "No reply from Mi Fitness";
+            }
             render();
         }
     };
@@ -93,15 +134,15 @@ public class SettingsActivity extends Activity {
             if (intent == null || !ACTION_STATUS_UPDATE.equals(intent.getAction())) return;
             if (Build.VERSION.SDK_INT >= 34 && !MI_FITNESS_PKG.equals(getSentFromPackage())) return;
             main.removeCallbacks(queryTimeout);
-            statusLoaded = true;
-            bandConnected = intent.getBooleanExtra("connected", false);
-            appInstalled = intent.getBooleanExtra("installed", false);
-            installedVc = intent.getIntExtra("installedVc", -1);
-            installing = intent.getBooleanExtra("installing", false);
-            stepText = safe(intent.getStringExtra("step"));
-            stepCur = intent.getIntExtra("cur", 0);
-            stepMax = intent.getIntExtra("max", 0);
-            errorText = safe(intent.getStringExtra("error"));
+            sStatusLoaded = true;
+            sBandConnected = intent.getBooleanExtra("connected", false);
+            sAppInstalled = intent.getBooleanExtra("installed", false);
+            sInstalledVc = intent.getIntExtra("installedVc", -1);
+            sInstalling = intent.getBooleanExtra("installing", false);
+            sStepText = safe(intent.getStringExtra("step"));
+            sStepCur = intent.getIntExtra("cur", 0);
+            sStepMax = intent.getIntExtra("max", 0);
+            sErrorText = safe(intent.getStringExtra("error"));
             render();
         }
     };
@@ -109,38 +150,68 @@ public class SettingsActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        getWindow().setStatusBarColor(BG_DARK);
-        getWindow().setNavigationBarColor(BG_DARK);
+        int night = getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK;
+        pal = (night == Configuration.UI_MODE_NIGHT_NO) ? LIGHT : DARK;
 
         ScrollView scroll = new ScrollView(this);
-        scroll.setBackgroundColor(BG_DARK);
+        scroll.setBackgroundColor(pal.bg);
+        scroll.setFillViewport(true);
 
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setPadding(dp(18), dp(58), dp(18), dp(24));
+        root.setPadding(dp(20), dp(24), dp(20), dp(24));
         scroll.addView(root);
+
+        root.setOnApplyWindowInsetsListener((v, insets) -> {
+            int top;
+            int bot;
+            if (Build.VERSION.SDK_INT >= 30) {
+                Insets bars = insets.getInsets(WindowInsets.Type.systemBars());
+                top = bars.top;
+                bot = bars.bottom;
+            } else {
+                top = insets.getSystemWindowInsetTop();
+                bot = insets.getSystemWindowInsetBottom();
+            }
+            v.setPadding(dp(20), top + dp(24), dp(20), bot + dp(24));
+            return insets;
+        });
 
         LinearLayout header = new LinearLayout(this);
         header.setOrientation(LinearLayout.HORIZONTAL);
         header.setGravity(Gravity.CENTER_VERTICAL);
-        header.setPadding(0, 0, 0, dp(20));
+        header.setPadding(0, 0, 0, dp(16));
 
-        TextView title = text("Mi Fitness Enhanced", 22, TEXT_MAIN, true);
+        TextView title = text("Mi Fitness Enhanced", 24, pal.text, true);
         title.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         header.addView(title);
 
-        TextView refreshBtn = pill("Refresh", NEUTRAL_BG, NEUTRAL_FG);
+        ImageButton refreshBtn = new ImageButton(this);
+        refreshBtn.setContentDescription("Refresh");
+        refreshBtn.setImageResource(R.drawable.ic_refresh);
+        refreshBtn.setColorFilter(pal.text2);
+        refreshBtn.setBackground(null);
+        refreshBtn.setScaleType(ImageView.ScaleType.CENTER);
+        refreshBtn.setLayoutParams(new LinearLayout.LayoutParams(dp(48), dp(48)));
         refreshBtn.setOnClickListener(v -> {
-            errorText = "";
+            sErrorText = "";
             queryWatchStatus();
         });
         header.addView(refreshBtn);
         root.addView(header);
 
-        cardBody = card();
-        root.addView(cardBody);
+        statusCard = card();
+        root.addView(statusCard);
+
+        toggleCard = card();
+        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        tlp.topMargin = dp(12);
+        toggleCard.setLayoutParams(tlp);
+        root.addView(toggleCard);
 
         setContentView(scroll);
+        root.requestApplyInsets();
         registerStatusReceiver();
         bindXposedOnce();
         render();
@@ -151,7 +222,7 @@ public class SettingsActivity extends Activity {
         super.onResume();
         sCurrent = new WeakReference<>(this);
         render();
-        if (!installing) {
+        if (!sInstalling) {
             queryWatchStatus();
         }
     }
@@ -212,15 +283,15 @@ public class SettingsActivity extends Activity {
     }
 
     private void queryWatchStatus() {
-        statusLoaded = false;
-        render();
+        // Keep last known values visible until Mi Fitness replies or times out.
         main.removeCallbacks(queryTimeout);
         main.postDelayed(queryTimeout, 9_000L);
         sendToMiFitness(new Intent(ACTION_QUERY_STATUS).setPackage(MI_FITNESS_PKG));
     }
 
     private void render() {
-        cardBody.removeAllViews();
+        statusCard.removeAllViews();
+        toggleCard.removeAllViews();
 
         XposedService svc = sXposedService;
         boolean mapsOk = false;
@@ -234,23 +305,18 @@ public class SettingsActivity extends Activity {
                 sXposedService = null;
             }
         }
-        // Mi Fitness replying over STATUS_UPDATE also proves the hook is live even if binder died.
-        boolean hookLive = xposedOk || statusLoaded;
+        boolean hookLive = xposedOk || sStatusLoaded;
 
-        cardBody.addView(statusRow(
-                "Xposed",
-                hookLive ? "Active" : "Inactive",
-                hookLive ? GREEN_BG : RED_BG,
-                hookLive ? GREEN_FG : RED_FG));
-        cardBody.addView(divider());
+        statusCard.addView(hookLive
+                ? plainRow("Xposed", "Active")
+                : pillRow("Xposed", "Inactive", pal.redBg, pal.redFg));
+        statusCard.addView(divider());
 
-        cardBody.addView(statusRow(
-                "Google Maps",
-                mapsOk ? "Ready" : (xposedOk ? "Missing" : "Unknown"),
-                mapsOk ? GREEN_BG : (xposedOk ? RED_BG : NEUTRAL_BG),
-                mapsOk ? GREEN_FG : (xposedOk ? RED_FG : TEXT_SUB)));
-        if (xposedOk && !mapsOk) {
-            Button scopeBtn = styledButton("Grant Scope", BTN_PRIMARY_BG, BTN_PRIMARY_FG);
+        if (mapsOk) {
+            statusCard.addView(plainRow("Google Maps", "Ready"));
+        } else if (xposedOk) {
+            statusCard.addView(pillRow("Google Maps", "Missing", pal.redBg, pal.redFg));
+            Button scopeBtn = styledButton("Grant Scope");
             scopeBtn.setOnClickListener(v -> svc.requestScope(
                     Collections.singletonList(MAPS_PKG),
                     new XposedService.OnScopeEventListener() {
@@ -262,96 +328,83 @@ public class SettingsActivity extends Activity {
                         @Override
                         public void onScopeRequestFailed(@NonNull String message) {
                             runOnUiThread(() -> {
-                                errorText = message;
+                                sErrorText = message;
                                 render();
                             });
                         }
                     }));
-            cardBody.addView(scopeBtn);
-        }
-        cardBody.addView(divider());
-
-        String watchBadge;
-        int watchBg;
-        int watchFg;
-        if (installing) {
-            watchBadge = "Installing";
-            watchBg = NEUTRAL_BG;
-            watchFg = TEXT_MAIN;
-        } else if (!statusLoaded) {
-            watchBadge = errorText.isEmpty() ? "Checking" : "Offline";
-            watchBg = errorText.isEmpty() ? NEUTRAL_BG : RED_BG;
-            watchFg = errorText.isEmpty() ? TEXT_SUB : RED_FG;
-        } else if (!bandConnected) {
-            watchBadge = "Offline";
-            watchBg = RED_BG;
-            watchFg = RED_FG;
-        } else if (appInstalled && installedVc >= NavConfig.BAND_APP_VERSION_CODE) {
-            watchBadge = "v" + installedVc;
-            watchBg = GREEN_BG;
-            watchFg = GREEN_FG;
-        } else if (appInstalled) {
-            watchBadge = "v" + installedVc + " -> v" + NavConfig.BAND_APP_VERSION_CODE;
-            watchBg = NEUTRAL_BG;
-            watchFg = TEXT_MAIN;
+            statusCard.addView(scopeBtn);
         } else {
-            watchBadge = "Missing";
-            watchBg = RED_BG;
-            watchFg = RED_FG;
+            statusCard.addView(pillRow("Google Maps", "Unknown", pal.neutralBg, pal.neutralFg));
         }
-        cardBody.addView(statusRow("Watch App", watchBadge, watchBg, watchFg));
+        statusCard.addView(divider());
 
-        if (installing) {
+        String verLabel = NavConfig.BAND_APP_VERSION_NAME.startsWith("v")
+                ? NavConfig.BAND_APP_VERSION_NAME.substring(1)
+                : NavConfig.BAND_APP_VERSION_NAME;
+        if (sInstalling) {
+            statusCard.addView(pillRow("Watch App", "Installing", pal.neutralBg, pal.neutralFg));
+        } else if (!sStatusLoaded) {
+            statusCard.addView(sErrorText.isEmpty()
+                    ? pillRow("Watch App", "Checking", pal.neutralBg, pal.neutralFg)
+                    : pillRow("Watch App", "Offline", pal.redBg, pal.redFg));
+        } else if (!sBandConnected) {
+            statusCard.addView(pillRow("Watch App", "Offline", pal.redBg, pal.redFg));
+        } else if (sAppInstalled && sInstalledVc >= NavConfig.BAND_APP_VERSION_CODE) {
+            statusCard.addView(plainRow("Watch App", verLabel));
+        } else if (sAppInstalled) {
+            statusCard.addView(pillRow("Watch App", "Update", pal.neutralBg, pal.neutralFg));
+        } else {
+            statusCard.addView(pillRow("Watch App", "Missing", pal.redBg, pal.redFg));
+        }
+
+        if (sInstalling) {
             ProgressBar bar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
-            bar.setIndeterminate(stepMax <= 0);
-            bar.setProgressTintList(ColorStateList.valueOf(TEXT_MAIN));
-            bar.setProgressBackgroundTintList(ColorStateList.valueOf(CARD_BORDER));
-            bar.setIndeterminateTintList(ColorStateList.valueOf(TEXT_MAIN));
-            if (stepMax > 0) {
-                bar.setMax(stepMax);
-                bar.setProgress(Math.min(stepCur, stepMax));
+            bar.setIndeterminate(sStepMax <= 0);
+            bar.setProgressTintList(ColorStateList.valueOf(pal.btnBg));
+            bar.setProgressBackgroundTintList(ColorStateList.valueOf(pal.divider));
+            bar.setIndeterminateTintList(ColorStateList.valueOf(pal.btnBg));
+            if (sStepMax > 0) {
+                bar.setMax(sStepMax);
+                bar.setProgress(Math.min(sStepCur, sStepMax));
             }
             LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, dp(6));
-            blp.topMargin = dp(8);
+            blp.bottomMargin = dp(10);
             bar.setLayoutParams(blp);
-            cardBody.addView(bar);
+            statusCard.addView(bar);
 
-            if (!stepText.isEmpty()) {
-                TextView step = text(stepText, 12, TEXT_SUB, false);
-                step.setPadding(0, dp(6), 0, 0);
-                cardBody.addView(step);
+            if (!sStepText.isEmpty()) {
+                TextView step = text(sStepText, 12, pal.text2, false);
+                step.setPadding(0, 0, 0, dp(12));
+                statusCard.addView(step);
             }
         }
 
-        if (!errorText.isEmpty() && !installing) {
-            TextView err = text(errorText, 12, RED_FG, false);
-            err.setPadding(0, dp(6), 0, 0);
-            cardBody.addView(err);
+        if (!sErrorText.isEmpty() && !sInstalling) {
+            TextView err = text(sErrorText, 13, pal.redFg, false);
+            err.setPadding(0, 0, 0, dp(12));
+            statusCard.addView(err);
         }
 
-        boolean needsAction = statusLoaded && bandConnected
-                && (!appInstalled || installedVc < NavConfig.BAND_APP_VERSION_CODE);
-        if (needsAction && !installing) {
-            String label = appInstalled
+        boolean needsAction = sStatusLoaded && sBandConnected
+                && (!sAppInstalled || sInstalledVc < NavConfig.BAND_APP_VERSION_CODE);
+        if (needsAction && !sInstalling) {
+            String label = sAppInstalled
                     ? "Update to " + NavConfig.BAND_APP_VERSION_NAME
                     : "Install " + NavConfig.BAND_APP_VERSION_NAME;
-            Button btn = styledButton(label, BTN_PRIMARY_BG, BTN_PRIMARY_FG);
+            Button btn = styledButton(label);
             btn.setOnClickListener(v -> startInstall());
-            cardBody.addView(btn);
+            statusCard.addView(btn);
         }
 
-        cardBody.addView(divider());
-        cardBody.addView(alarmSyncRow(svc));
+        toggleCard.addView(alarmSyncRow(svc));
     }
 
     private LinearLayout alarmSyncRow(XposedService svc) {
-        LinearLayout row = new LinearLayout(this);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(0, dp(10), 0, dp(10));
-
-        TextView label = text("Alarm & Timer Sync", 15, TEXT_MAIN, true);
+        LinearLayout row = baseRow();
+        TextView label = text("Alarm & Timer Sync", 16, pal.text, false);
+        label.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         label.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         row.addView(label);
 
@@ -372,8 +425,8 @@ public class SettingsActivity extends Activity {
                 new int[]{android.R.attr.state_checked},
                 new int[]{}
         };
-        sw.setThumbTintList(new ColorStateList(states, new int[]{TEXT_MAIN, TEXT_SUB}));
-        sw.setTrackTintList(new ColorStateList(states, new int[]{GREEN_FG, CARD_BORDER}));
+        sw.setThumbTintList(new ColorStateList(states, new int[]{Color.WHITE, Color.WHITE}));
+        sw.setTrackTintList(new ColorStateList(states, new int[]{pal.switchOn, pal.divider}));
         if (writable) {
             final XposedService target = svc;
             sw.setOnCheckedChangeListener((buttonView, isChecked) -> {
@@ -383,7 +436,7 @@ public class SettingsActivity extends Activity {
                             .putBoolean(NavConfig.PREF_ALARM_SYNC, isChecked)
                             .apply();
                 } catch (Throwable t) {
-                    errorText = t.getMessage() != null ? t.getMessage() : "Failed saving preference";
+                    sErrorText = t.getMessage() != null ? t.getMessage() : "Failed saving preference";
                     render();
                 }
             });
@@ -393,11 +446,11 @@ public class SettingsActivity extends Activity {
     }
 
     private void startInstall() {
-        errorText = "";
-        installing = true;
-        stepText = "Reading package...";
-        stepCur = 0;
-        stepMax = 1;
+        sErrorText = "";
+        sInstalling = true;
+        sStepText = "Reading package...";
+        sStepCur = 0;
+        sStepMax = 1;
         render();
 
         try (InputStream in = getAssets().open("mfe-nav.rpk");
@@ -411,8 +464,8 @@ public class SettingsActivity extends Activity {
             i.putExtra("vc", NavConfig.BAND_APP_VERSION_CODE);
             sendToMiFitness(i);
         } catch (Throwable t) {
-            installing = false;
-            errorText = t.getMessage() != null ? t.getMessage() : "Install failed";
+            sInstalling = false;
+            sErrorText = t.getMessage() != null ? t.getMessage() : "Install failed";
             render();
         }
     }
@@ -426,30 +479,49 @@ public class SettingsActivity extends Activity {
         }
     }
 
-    private LinearLayout statusRow(String title, String badge, int bg, int fg) {
+    private LinearLayout baseRow() {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(0, dp(12), 0, dp(12));
-
-        TextView t = text(title, 15, TEXT_MAIN, true);
-        t.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        row.addView(t);
-        row.addView(pill(badge, bg, fg));
+        row.setMinimumHeight(dp(56));
         return row;
     }
 
-    private Button styledButton(String label, int bg, int fg) {
+    private LinearLayout plainRow(String title, String value) {
+        LinearLayout row = baseRow();
+        TextView t = text(title, 16, pal.text, false);
+        t.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        t.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        row.addView(t);
+        row.addView(text(value, 14, pal.text2, false));
+        return row;
+    }
+
+    private LinearLayout pillRow(String title, String badge, int bg, int fg) {
+        LinearLayout row = baseRow();
+        TextView t = text(title, 16, pal.text, false);
+        t.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        t.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        row.addView(t);
+        TextView tv = text(badge, 13, fg, true);
+        tv.setPadding(dp(10), dp(5), dp(10), dp(5));
+        tv.setBackground(roundRect(bg, 99));
+        row.addView(tv);
+        return row;
+    }
+
+    private Button styledButton(String label) {
         Button b = new Button(this);
         b.setText(label);
         b.setAllCaps(false);
-        b.setTextSize(15);
+        b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
         b.setTypeface(null, Typeface.BOLD);
-        b.setTextColor(fg);
-        b.setBackground(roundRect(bg, 12, 0, 0));
+        b.setTextColor(pal.btnFg);
+        b.setBackground(roundRect(pal.btnBg, 14));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(46));
-        lp.topMargin = dp(10);
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(50));
+        lp.topMargin = dp(12);
+        lp.bottomMargin = dp(12);
         b.setLayoutParams(lp);
         return b;
     }
@@ -457,39 +529,31 @@ public class SettingsActivity extends Activity {
     private LinearLayout card() {
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
-        box.setBackground(roundRect(CARD_BG, 16, CARD_BORDER, 1));
-        box.setPadding(dp(16), dp(6), dp(16), dp(6));
+        box.setBackground(roundRect(pal.card, 20));
+        box.setPadding(dp(18), 0, dp(18), 0);
         return box;
-    }
-
-    private TextView pill(String label, int bg, int fg) {
-        TextView tv = text(label, 12, fg, true);
-        tv.setPadding(dp(10), dp(4), dp(10), dp(4));
-        tv.setBackground(roundRect(bg, 99, 0, 0));
-        return tv;
     }
 
     private View divider() {
         View v = new View(this);
-        v.setBackgroundColor(DIVIDER);
-        v.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 1));
+        v.setBackgroundColor(pal.divider);
+        v.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1)));
         return v;
     }
 
     private TextView text(String s, int sp, int color, boolean bold) {
         TextView tv = new TextView(this);
         tv.setText(s);
-        tv.setTextSize(sp);
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp);
         tv.setTextColor(color);
         if (bold) tv.setTypeface(null, Typeface.BOLD);
         return tv;
     }
 
-    private GradientDrawable roundRect(int fill, int radiusDp, int stroke, int strokeDp) {
+    private GradientDrawable roundRect(int fill, int radiusDp) {
         GradientDrawable d = new GradientDrawable();
         d.setColor(fill);
         d.setCornerRadius(dp(radiusDp));
-        if (strokeDp > 0 && stroke != 0) d.setStroke(dp(strokeDp), stroke);
         return d;
     }
 

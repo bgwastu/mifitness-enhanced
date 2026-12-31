@@ -121,10 +121,11 @@ final class SparseMapProtocol {
                 lat, lng, AnchorMath.normAngle(brg), Math.max(0.0, spd));
     }
 
-    static List<String> buildImageChunks(long id, byte[] jpeg, AnchorMath.Anchor a) {
+    static List<String> buildImageChunks(long id, byte[] jpeg, AnchorMath.Anchor a, boolean light) {
         String b64 = Base64.getEncoder().encodeToString(jpeg);
         int chunkSize = MAX_CHUNK_B64 - (MAX_CHUNK_B64 % 4);
         int n = Math.max(1, (b64.length() + chunkSize - 1) / chunkSize);
+        int th = light ? 1 : 0;
         List<String> out = new ArrayList<>(n);
         for (int i = 0; i < n; i++) {
             int start = i * chunkSize;
@@ -132,9 +133,9 @@ final class SparseMapProtocol {
             String slice = b64.substring(start, end);
             out.add(String.format(Locale.ROOT,
                     "{\"t\":\"img\",\"v\":1,\"id\":%d,\"n\":%d,\"i\":%d,\"fmt\":\"jpg\",\"w\":%d,\"h\":%d,"
-                            + "\"use\":\"map\",\"p\":1,\"clat\":%.6f,\"clng\":%.6f,\"rx\":%d,\"ry\":%d,"
+                            + "\"use\":\"map\",\"p\":1,\"th\":%d,\"clat\":%.6f,\"clng\":%.6f,\"rx\":%d,\"ry\":%d,"
                             + "\"brg\":%.1f,\"mpp\":%.3f,\"d\":\"%s\"}",
-                    id, n, i, AnchorMath.IMG_W, AnchorMath.IMG_H,
+                    id, n, i, AnchorMath.IMG_W, AnchorMath.IMG_H, th,
                     a.clat, a.clng, a.rx, a.ry, a.brg, a.mpp, slice));
         }
         return out;

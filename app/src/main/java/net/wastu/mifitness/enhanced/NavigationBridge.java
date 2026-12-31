@@ -3,10 +3,13 @@ package net.wastu.mifitness.enhanced;
 import android.app.Application;
 import android.app.Notification;
 import android.content.BroadcastReceiver;
+import android.content.ComponentCallbacks;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.SharedPreferences;
+import android.content.res.Configuration;
+import android.content.res.Resources;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
@@ -182,6 +185,8 @@ final class NavigationBridge {
     private static long activeImgId = -1L;
     private static long activeImgStartedAt;
     private static int activeImgInFlight;
+    private static int lastThemeMode = -1;
+    private static boolean themeCbRegistered;
     private static final ArrayDeque<String> pendingChunks = new ArrayDeque<>();
 
     private static final Runnable SEND_RUNNABLE = NavigationBridge::runScheduledSend;
@@ -332,11 +337,70 @@ final class NavigationBridge {
                 ctx.registerReceiver(rx, filter);
             }
             XposedCtx.log(TAG, "Registered direct Maps + RPK receiver");
+            lastThemeMode = isLightMode() ? 1 : 0;
+            registerThemeCallback(ctx);
             scheduleAutoCheck(5_000L);
         } catch (Throwable t) {
             receiverRegistered = false;
             XposedCtx.logErr(TAG, "Failed registering receiver", t);
         }
+    }
+
+    static boolean isLightMode() {
+        try {
+            int mask = Resources.getSystem().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK;
+            return mask == Configuration.UI_MODE_NIGHT_NO;
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    private static void registerThemeCallback(Context ctx) {
+        if (themeCbRegistered || ctx == null) return;
+        themeCbRegistered = true;
+        try {
+            ctx.registerComponentCallbacks(new ComponentCallbacks() {
+                @Override
+                public void onConfigurationChanged(Configuration newConfig) {
+                    MAIN.post(NavigationBridge::syncTheme);
+                }
+
+                @Override
+                public void onLowMemory() {
+                }
+            });
+        } catch (Throwable t) {
+            themeCbRegistered = false;
+            XposedCtx.logErr(TAG, "Failed registering theme callback", t);
+        }
+    }
+
+    private static void syncTheme() {
+        int cur = isLightMode() ? 1 : 0;
+        if (lastThemeMode == -1) {
+            lastThemeMode = cur;
+            return;
+        }
+        if (cur == lastThemeMode) return;
+        lastThemeMode = cur;
+        XposedCtx.log(TAG, "Theme changed -> " + (cur == 1 ? "light" : "dark"));
+        if (activeSessionId == null) return;
+        if (currentStep != null && bandReady) {
+            resetSendCache();
+            sendNow();
+        }
+        if (bandReady && canRenderMap()) {
+            activeImgId = -1L;
+            activeImgStartedAt = 0L;
+            activeImgInFlight = 0;
+            pendingChunks.clear();
+            MAP_PROTO.resetSession();
+            maybePushMap(true, "none");
+        }
+    }
+
+    private static String stateJson(String type) {
+        return "{\"t\":\"" + type + "\",\"th\":" + (isLightMode() ? 1 : 0) + "}";
     }
 
     private static void scheduleAutoCheck(long delayMs) {
@@ -495,6 +559,7 @@ final class NavigationBridge {
                 }
             }
             currentStep = next;
+            syncTheme();
             maybeTriggerVibration(next);
             scheduleSend();
 
@@ -669,6 +734,7 @@ final class NavigationBridge {
                 return;
             }
             currentStep = next;
+            syncTheme();
             maybeTriggerVibration(next);
             scheduleSend();
         });
@@ -851,7 +917,7 @@ final class NavigationBridge {
             MAIN.removeCallbacks(SEND_RUNNABLE);
             sendScheduled = false;
         }
-        sendJson("{\"t\":\"end\"}");
+        sendJson(stateJson("end"));
     }
 
     private static boolean shouldAutoLaunch(String sessionId) {
@@ -969,15 +1035,16 @@ final class NavigationBridge {
             if (obj.has("h")) {
                 bandScreenH = Math.max(212, Math.min(620, obj.optInt("h", AnchorMath.DEFAULT_PAGE_H)));
             }
+            lastThemeMode = isLightMode() ? 1 : 0;
             if (activeSessionId == null || currentStep == null) {
                 bandReady = false;
-                sendJson("{\"t\":\"idle\"}");
+                sendJson(stateJson("idle"));
                 return;
             }
             boolean alreadySendingFirst = bandReady && activeImgId != -1L
                     && (System.currentTimeMillis() - activeImgStartedAt < 4_000L);
             bandReady = true;
-            sendJson("{\"t\":\"welcome\"}");
+            sendJson(stateJson("welcome"));
             resetSendCache();
             sendClock();
             sendNow();
@@ -995,7 +1062,7 @@ final class NavigationBridge {
             }
         } else if ("need".equals(type)) {
             if (activeSessionId == null || currentStep == null) {
-                sendJson("{\"t\":\"idle\"}");
+                sendJson(stateJson("idle"));
                 return;
             }
             bandReady = true;
@@ -1003,7 +1070,7 @@ final class NavigationBridge {
             sendNow();
         } else if ("mapreq".equals(type)) {
             if (activeSessionId == null) {
-                sendJson("{\"t\":\"idle\"}");
+                sendJson(stateJson("idle"));
                 return;
             }
             bandReady = true;
@@ -1011,9 +1078,13 @@ final class NavigationBridge {
                 maybePushMap(true, obj.optString("why", "stale"));
             }
         } else if ("imgack".equals(type)) {
+            long msgId = obj.has("id") ? obj.optLong("id", -1L) : -1L;
+            if (activeImgId < 0L || (msgId >= 0L && msgId != activeImgId)) return;
             if (activeImgInFlight > 0) activeImgInFlight--;
             pumpMapChunks();
         } else if ("imgok".equals(type) || "imgerr".equals(type)) {
+            long msgId = obj.has("id") ? obj.optLong("id", -1L) : -1L;
+            if (activeImgId < 0L || (msgId >= 0L && msgId != activeImgId)) return;
             activeImgId = -1L;
             activeImgStartedAt = 0L;
             activeImgInFlight = 0;
@@ -1071,6 +1142,9 @@ final class NavigationBridge {
                 lastLat, lastLng, plan.rx, AnchorMath.RY0, lastMapBrg, plan.mpp);
         double[] routeCopy = currentRoute;
         double uLat = lastLat, uLng = lastLng;
+        final int visTop = AnchorMath.RY0 - layout.arrowY;
+        final int visBot = visTop + layout.viewH;
+        final boolean frameLight = isLightMode();
         long imgId = ++nextImgSeq;
         MAP_PROTO.recordImageSent(anchor, now);
         activeImgId = imgId;
@@ -1079,7 +1153,7 @@ final class NavigationBridge {
         MAP_EXEC.execute(() -> {
             long t0 = System.currentTimeMillis();
             try {
-                MapRenderer.RenderResult res = MAP_RENDERER.render(anchor, routeCopy, uLat, uLng, () -> MAIN.post(() -> {
+                MapRenderer.RenderResult res = MAP_RENDERER.render(anchor, routeCopy, uLat, uLng, visTop, visBot, frameLight, () -> MAIN.post(() -> {
                     if (bandReady && activeSessionId != null && canRenderMap() && !lastFrameHadTiles) {
                         if (activeImgId != -1L) {
                             refreshWhenIdle = true;
@@ -1089,9 +1163,9 @@ final class NavigationBridge {
                         }
                     }
                 }));
-                List<String> chunks = SparseMapProtocol.buildImageChunks(imgId, res.jpeg, anchor);
+                List<String> chunks = SparseMapProtocol.buildImageChunks(imgId, res.jpeg, anchor, frameLight);
                 long dt = System.currentTimeMillis() - t0;
-                XposedCtx.log(TAG, "Rendered map id=" + imgId + " why=" + why
+                XposedCtx.log(TAG, "Rendered map id=" + imgId + " why=" + why + " th=" + (frameLight ? "l" : "d")
                         + " mpp=" + plan.mpp + " rx=" + plan.rx + " dest=" + plan.dest
                         + " tiles=" + res.hasTiles + " jpg=" + res.jpeg.length + "b chunks=" + chunks.size() + " in " + dt + "ms");
                 MAIN.post(() -> {
@@ -1425,7 +1499,7 @@ final class NavigationBridge {
     private static void sendNow() {
         Step s = currentStep;
         if (s == null) {
-            sendJson("{\"t\":\"idle\"}");
+            sendJson(stateJson("idle"));
             return;
         }
         try {
@@ -1452,8 +1526,10 @@ final class NavigationBridge {
                         + ") polyAng=" + Math.round(polyTurnAngleDeg)
                         + " instr=\"" + instr + "\" turnM=" + turnM);
             }
+            int th = isLightMode() ? 1 : 0;
             JSONObject msg = new JSONObject()
                     .put("t", "nav")
+                    .put("th", th)
                     .put("d", s.distance)
                     .put("i", shortRoadName(instr))
                     .put("e", new JSONArray(s.eta))
@@ -1756,14 +1832,14 @@ final class NavigationBridge {
         return new TrafficInfo(hex, trafficDots(segs), sb.toString());
     }
 
-    /** Maps Google Maps RGB segment color to green / amber / red, or empty string when unknown. */
+    /** Maps Google Maps RGB segment color to traffic code ("g" / "a" / "r"), or empty when unknown. */
     static String classifyTrafficColor(int argb) {
         int r = (argb >>> 16) & 0xff;
         int g = (argb >>> 8) & 0xff;
         int b = argb & 0xff;
-        if (r >= 165 && g < 130 && b < 130) return "#f87171"; // red / heavy jam
-        if (r >= 180 && g >= 130 && b < 140) return "#fbbf24"; // amber / slow traffic
-        if (g > r + 20 && g > b + 20) return "#34d399";        // green / clear traffic (ignore #0f53ff route blue)
+        if (r >= 165 && g < 130 && b < 130) return "r"; // heavy jam
+        if (r >= 180 && g >= 130 && b < 140) return "a"; // slow traffic (orange-amber, not yellow)
+        if (g > r + 20 && g > b + 20) return "g";        // clear traffic (ignore #0f53ff route blue)
         return "";
     }
 
