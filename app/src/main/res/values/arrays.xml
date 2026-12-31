@@ -2,6 +2,5 @@
 <resources>
     <string-array name="xposed_scope">
         <item>com.xiaomi.wearable</item>
-        <item>com.google.android.apps.maps</item>
     </string-array>
 </resources>

@@ -8,7 +8,6 @@ public class HookEntry extends XposedModule {
 
     private static final String TAG = "MiFitnessEnhanced";
     private static final String TARGET_MI_FITNESS = "com.xiaomi.wearable";
-    private static final String TARGET_MAPS = "com.google.android.apps.maps";
 
     @Override
     public void onModuleLoaded(@NonNull ModuleLoadedParam param) {
@@ -26,10 +25,8 @@ public class HookEntry extends XposedModule {
             ClassLoader cl = param.getClassLoader();
             NoTrackHooks.install(cl);
             if (android.os.Build.VERSION.SDK_INT < 28 || android.app.Application.getProcessName().endsWith(":device")) {
-                NotificationHooks.install(cl, param.getApplicationInfo().sourceDir);
+                NotificationHooks.install(cl);
             }
-        } else if (TARGET_MAPS.equals(pkg)) {
-            MapsWearHook.install(param.getClassLoader(), param.getApplicationInfo().sourceDir);
         }
     }
 }

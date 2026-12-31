@@ -9,7 +9,7 @@ final class NotificationHooks {
     private static final String TAG = "MiFitnessEnhanced/Notify";
     private static final String NOTIFY_SERVICE_CLASS = "com.xiaomi.fitness.notify.BaseNotifySyncService";
 
-    static void install(ClassLoader cl, String sourceDir) {
+    static void install(ClassLoader cl) {
         Class<?> serviceClass = XposedCtx.findClass(NOTIFY_SERVICE_CLASS, cl);
         if (serviceClass == null) {
             XposedCtx.log(TAG, NOTIFY_SERVICE_CLASS + " not found, notification hooks disabled");
@@ -17,7 +17,6 @@ final class NotificationHooks {
         }
 
         AlarmBridge.install(cl);
-        NavigationBridge.install(cl, sourceDir);
 
         boolean posted = XposedCtx.hookMethod(serviceClass, "onNotificationPosted",
                 new Class<?>[]{StatusBarNotification.class}, chain -> {
@@ -27,10 +26,6 @@ final class NotificationHooks {
                         if (sbn != null) {
                             if (AlarmBridge.isFiringAlarmOrTimer(sbn)) {
                                 AlarmBridge.onAlarmFiring(service, sbn);
-                                return null;
-                            }
-                            if (NavigationBridge.isNavigationNotification(sbn)) {
-                                NavigationBridge.onNavigationPosted(service, sbn);
                                 return null;
                             }
                             if (isSilent(service, sbn)) {
@@ -50,7 +45,6 @@ final class NotificationHooks {
                         StatusBarNotification sbn = (StatusBarNotification) chain.getArg(0);
                         if (sbn != null) {
                             AlarmBridge.onNotificationRemoved(sbn);
-                            NavigationBridge.onNavigationRemoved(sbn);
                         }
                     } catch (Throwable t) {
                         XposedCtx.logErr(TAG, "onNotificationRemoved hook failed", t);

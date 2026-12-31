@@ -29,6 +29,8 @@ final class AlarmBridge {
     private static final String TAG = "MiFitnessEnhanced/Alarm";
     private static final String MI_FITNESS_PKG = "com.xiaomi.wearable";
     private static final String SELF_PKG = "net.wastu.mifitness.enhanced";
+    static final String PREFS_NAME = "mfe_prefs";
+    static final String PREF_ALARM_SYNC = "alarm_sync_enabled";
     private static final String[] SNOOZE_KEYS = {"snooze", "add", "+", "tunda"};
     private static final String[] DISMISS_KEYS = {"dismiss", "stop", "off", "hentikan", "matikan", "berhenti"};
     private static final String ALARM_SERVICE_CLASS = "com.xiaomi.fitness.devicesettings.common.alarm.AlarmConsoleService";
@@ -109,8 +111,8 @@ final class AlarmBridge {
         io.github.libxposed.api.XposedModule mod = XposedCtx.module();
         if (mod == null) return true;
         try {
-            return mod.getRemotePreferences(NavConfig.PREFS_NAME)
-                    .getBoolean(NavConfig.PREF_ALARM_SYNC, true);
+            return mod.getRemotePreferences(PREFS_NAME)
+                    .getBoolean(PREF_ALARM_SYNC, true);
         } catch (Throwable ignored) {
             return true;
         }

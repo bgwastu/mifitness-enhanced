@@ -1,0 +1,1 @@
+-keep class net.wastu.mifitness.enhanced.HookEntry { <init>(); }
