@@ -15,6 +15,9 @@ import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.Icon;
+import android.location.Location;
+import android.location.LocationListener;
+import android.location.LocationManager;
 import android.os.Binder;
 import android.os.Build;
 import android.os.Bundle;
@@ -73,14 +76,16 @@ final class NavigationBridge {
     private static final long ACTIVE_WINDOW_MS = 30_000L;
     private static final long WEAR_FRESH_MS = 15_000L;
     private static final long POS_MIN_GAP_MS = 150L;
-    private static final long IMG_TIMEOUT_MS = 5_000L;
+    private static final long IMG_TIMEOUT_MS = 2_000L;
     private static final long TRIP_STALE_MS = 60_000L;
     private static final long TRIP_WATCHDOG_INTERVAL_MS = 5_000L;
     private static final long NO_GPS_MS = 25_000L;
     private static final double OFF_ROUTE_METERS = 25.0;
     private static final long OFF_ROUTE_HOLD_MS = 2_000L;
-    private static final double MIN_COURSE_MOVE_M = 3.0;
+    private static final double MIN_COURSE_MOVE_M = 1.8;
     private static final double MOVE_BEARING_SPEED_MPS = 0.6;
+    private static final double DOPPLER_MIN_SPEED_MPS = 0.8;
+    private static final long DOPPLER_FRESH_MS = 3_000L;
 
     private static final Pattern TURN_VERB_PREFIX = Pattern.compile(
             "^(?:at\\s+the\\s+roundabout,?\\s+|di\\s+bundaran,?\\s+)?(?:turn|exit|take|slight(?:ly)?|sharp(?:ly)?|keep|stay|bear|continue|go|belok(?:\\s+(?:tajam|sedikit))?|keluar|tetap|ambil|serong|lurus)\\b.*?(?:\\b(?:onto|into|on|ke|menuju|di)\\s+)(.+)$",
@@ -169,6 +174,10 @@ final class NavigationBridge {
     private static boolean hasCourseAnchor;
     private static double lastMoveBrg;
     private static boolean hasMoveBrg;
+    private static double lastDopplerBrg;
+    private static long lastDopplerAt;
+    private static boolean passiveLocRegistered;
+    private static LocationListener passiveLocListener;
     private static boolean hasLastLoc;
     private static long lastLocAt;
     private static long noLocSince;
@@ -185,6 +194,7 @@ final class NavigationBridge {
     private static long activeImgId = -1L;
     private static long activeImgStartedAt;
     private static int activeImgInFlight;
+    private static String activeImgWhy = "";
     private static int lastThemeMode = -1;
     private static boolean themeCbRegistered;
     private static final ArrayDeque<String> pendingChunks = new ArrayDeque<>();
@@ -564,41 +574,7 @@ final class NavigationBridge {
             scheduleSend();
 
             if (hasLoc) {
-                lastLat = lat;
-                lastLng = lng;
-                lastLocAt = now;
-                noLocSince = 0L;
-                if (lastNoGpsSent) {
-                    lastNoGpsSent = false;
-                    scheduleSend();
-                }
-                if (!hasCourseAnchor) {
-                    courseAnchorLat = lat;
-                    courseAnchorLng = lng;
-                    hasCourseAnchor = true;
-                } else {
-                    double moved = AnchorMath.distanceMeters(courseAnchorLat, courseAnchorLng, lat, lng);
-                    if (moved >= MIN_COURSE_MOVE_M) {
-                        lastMoveBrg = AnchorMath.bearingDeg(courseAnchorLat, courseAnchorLng, lat, lng);
-                        hasMoveBrg = true;
-                        courseAnchorLat = lat;
-                        courseAnchorLng = lng;
-                    }
-                }
-                lastSpd = Double.isFinite(spd) ? Math.max(0.0, spd) : 0.0;
-                if (lastSpd >= 2.0) zoomSpd = lastSpd;
-                hasLastLoc = true;
-                updateRouteState(now);
-                // Pure driving/running orientation — never read rawBrg (poisoned by pocketed phone compass).
-                if (hasMoveBrg && (lastSpd >= MOVE_BEARING_SPEED_MPS || !hasRouteInfo)) {
-                    lastGpsBrg = lastMoveBrg;
-                } else if (hasRouteInfo) {
-                    lastGpsBrg = lastRouteBrg;
-                } else if (hasMoveBrg) {
-                    lastGpsBrg = lastMoveBrg;
-                }
-                lastMapBrg = lastGpsBrg;
-                lastBrg = lastGpsBrg;
+                applyLocationFix(lat, lng, spd, false, 0.0, now);
                 if (currentRoute == null && appContext != null && now - lastRouteReqAt >= 5_000L) {
                     lastRouteReqAt = now;
                     requestRouteFromMaps(appContext);
@@ -606,21 +582,103 @@ final class NavigationBridge {
                 if (now - lastStateLogAt >= 5_000L) {
                     lastStateLogAt = now;
                     XposedCtx.log(TAG, String.format(Locale.ROOT,
-                            "Guidance: spd=%.1f rawBrg=%.0f moveBrg=%.0f routeBrg=%.0f mapBrg=%.0f turnM=%d polyTurnM=%d cue=%s",
-                            lastSpd, brg, hasMoveBrg ? lastMoveBrg : -1.0, hasRouteInfo ? lastRouteBrg : -1.0,
+                            "Guidance: spd=%.1f rawBrg=%.0f dopBrg=%.0f moveBrg=%.0f routeBrg=%.0f mapBrg=%.0f turnM=%d polyTurnM=%d cue=%s",
+                            lastSpd, brg, (now - lastDopplerAt <= DOPPLER_FRESH_MS) ? lastDopplerBrg : -1.0,
+                            hasMoveBrg ? lastMoveBrg : -1.0, hasRouteInfo ? lastRouteBrg : -1.0,
                             lastMapBrg, turnM, polyTurnMeters, m.cueCode));
-                }
-                if (bandReady) {
-                    if (now - lastPosAt >= POS_MIN_GAP_MS) {
-                        lastPosAt = now;
-                        sendJson(SparseMapProtocol.formatPosJson(lastLat, lastLng, lastBrg, lastSpd));
-                    }
-                    maybePushMap(false, "");
                 }
             } else if (noLocSince == 0L) {
                 noLocSince = now;
             }
         });
+    }
+
+    private static void applyLocationFix(double lat, double lng, double spd,
+                                         boolean hasDopplerBrg, double dopplerBrg, long now) {
+        lastLat = lat;
+        lastLng = lng;
+        lastLocAt = now;
+        noLocSince = 0L;
+        if (lastNoGpsSent) {
+            lastNoGpsSent = false;
+            scheduleSend();
+        }
+        if (!hasCourseAnchor) {
+            courseAnchorLat = lat;
+            courseAnchorLng = lng;
+            hasCourseAnchor = true;
+        } else {
+            double moved = AnchorMath.distanceMeters(courseAnchorLat, courseAnchorLng, lat, lng);
+            if (moved >= MIN_COURSE_MOVE_M) {
+                lastMoveBrg = AnchorMath.bearingDeg(courseAnchorLat, courseAnchorLng, lat, lng);
+                hasMoveBrg = true;
+                courseAnchorLat = lat;
+                courseAnchorLng = lng;
+            }
+        }
+        lastSpd = Double.isFinite(spd) ? Math.max(0.0, spd) : 0.0;
+        if (lastSpd >= 2.0) zoomSpd = lastSpd;
+        if (hasDopplerBrg && lastSpd >= DOPPLER_MIN_SPEED_MPS && Double.isFinite(dopplerBrg)) {
+            lastDopplerBrg = AnchorMath.normAngle(dopplerBrg);
+            lastDopplerAt = now;
+        }
+        hasLastLoc = true;
+        updateRouteState(now);
+        // Pure GNSS Doppler / movement heading -- never read rawBrg (poisoned by pocketed phone compass).
+        if (lastSpd >= DOPPLER_MIN_SPEED_MPS && lastDopplerAt > 0L && now - lastDopplerAt <= DOPPLER_FRESH_MS) {
+            lastGpsBrg = lastDopplerBrg;
+        } else if (hasMoveBrg && (lastSpd >= MOVE_BEARING_SPEED_MPS || !hasRouteInfo)) {
+            lastGpsBrg = lastMoveBrg;
+        } else if (hasRouteInfo) {
+            lastGpsBrg = lastRouteBrg;
+        } else if (hasMoveBrg) {
+            lastGpsBrg = lastMoveBrg;
+        }
+        lastMapBrg = lastGpsBrg;
+        lastBrg = lastGpsBrg;
+        if (bandReady) {
+            if (now - lastPosAt >= POS_MIN_GAP_MS) {
+                lastPosAt = now;
+                sendJson(SparseMapProtocol.formatPosJson(lastLat, lastLng, lastBrg, lastSpd));
+            }
+            maybePushMap(false, "");
+        }
+    }
+
+    private static void registerPassiveLocation() {
+        if (passiveLocRegistered || appContext == null) return;
+        try {
+            LocationManager lm = (LocationManager) appContext.getSystemService(Context.LOCATION_SERVICE);
+            if (lm == null) return;
+            if (passiveLocListener == null) {
+                passiveLocListener = loc -> {
+                    if (activeSessionId == null || loc == null) return;
+                    long now = System.currentTimeMillis();
+                    if (loc.getTime() > 0L && now - loc.getTime() > 5_000L) return;
+                    double spd = loc.hasSpeed() ? loc.getSpeed() : lastSpd;
+                    boolean hasBear = loc.hasBearing() && spd >= DOPPLER_MIN_SPEED_MPS;
+                    double bear = hasBear ? loc.getBearing() : 0.0;
+                    MAIN.post(() -> {
+                        if (activeSessionId == null) return;
+                        applyLocationFix(loc.getLatitude(), loc.getLongitude(), spd, hasBear, bear, now);
+                    });
+                };
+            }
+            lm.requestLocationUpdates(LocationManager.PASSIVE_PROVIDER, 0L, 0f, passiveLocListener, Looper.getMainLooper());
+            passiveLocRegistered = true;
+        } catch (Throwable ignored) {
+            passiveLocRegistered = false;
+        }
+    }
+
+    private static void unregisterPassiveLocation() {
+        if (!passiveLocRegistered || appContext == null || passiveLocListener == null) return;
+        try {
+            LocationManager lm = (LocationManager) appContext.getSystemService(Context.LOCATION_SERVICE);
+            if (lm != null) lm.removeUpdates(passiveLocListener);
+        } catch (Throwable ignored) {
+        }
+        passiveLocRegistered = false;
     }
 
     private static void requestRouteFromMaps(Context ctx) {
@@ -770,6 +828,7 @@ final class NavigationBridge {
         activeImgId = -1L;
         activeImgStartedAt = 0L;
         activeImgInFlight = 0;
+        activeImgWhy = "";
         hasRouteInfo = false;
         polyTurnMeters = -1;
         polyRemMeters = -1;
@@ -777,9 +836,11 @@ final class NavigationBridge {
         secondTurnCue = "";
         hasCourseAnchor = false;
         hasMoveBrg = false;
+        lastDopplerAt = 0L;
         lastLocAt = 0L;
         noLocSince = 0L;
         lastNoGpsSent = false;
+        registerPassiveLocation();
         offRouteSince = 0L;
         offRoute = false;
         lastView = new AnchorMath.View(AnchorMath.DEFAULT_MPP, AnchorMath.RX0, false);
@@ -892,6 +953,8 @@ final class NavigationBridge {
         secondTurnCue = "";
         hasCourseAnchor = false;
         hasMoveBrg = false;
+        lastDopplerAt = 0L;
+        unregisterPassiveLocation();
         lastGpsBrg = 0.0;
         lastMapBrg = 0.0;
         lastBrg = 0.0;
@@ -912,6 +975,7 @@ final class NavigationBridge {
         activeImgId = -1L;
         activeImgStartedAt = 0L;
         activeImgInFlight = 0;
+        activeImgWhy = "";
         dirty = false;
         if (sendScheduled) {
             MAIN.removeCallbacks(SEND_RUNNABLE);
@@ -1111,18 +1175,6 @@ final class NavigationBridge {
     private static void maybePushMap(boolean forceReq, String reqWhy) {
         if (!bandReady || activeSessionId == null || !canRenderMap()) return;
         long now = System.currentTimeMillis();
-        if (activeImgId != -1L) {
-            if (now - activeImgStartedAt > IMG_TIMEOUT_MS) {
-                XposedCtx.log(TAG, "Map image id=" + activeImgId + " timed out after " + IMG_TIMEOUT_MS + "ms, resetting");
-                activeImgId = -1L;
-                activeImgStartedAt = 0L;
-                activeImgInFlight = 0;
-                pendingChunks.clear();
-            } else {
-                refreshWhenIdle = true;
-                return;
-            }
-        }
         AnchorMath.Layout layout = AnchorMath.layoutFor(bandScreenH);
         int turnM = (currentStep != null && currentStep.turnMeters >= 0) ? currentStep.turnMeters : polyTurnMeters;
         int remM = currentStep != null ? currentStep.remainingMeters : -1;
@@ -1133,6 +1185,27 @@ final class NavigationBridge {
                 lastLat, lastLng, lastMapBrg, lastSpd, plan.mpp, routeDirty, forceReq, reqWhy, now, layout.arrowY);
         if (why.isEmpty()) return;
 
+        if (activeImgId != -1L) {
+            boolean timedOut = now - activeImgStartedAt > IMG_TIMEOUT_MS;
+            boolean urgentTurn = ("turn".equals(why) || "reroute".equals(why) || "stale".equals(why))
+                    && ("progress".equals(activeImgWhy) || "zoom".equals(activeImgWhy))
+                    && (now - activeImgStartedAt >= 200L);
+            if (!timedOut && !urgentTurn) {
+                refreshWhenIdle = true;
+                return;
+            }
+            if (timedOut) {
+                XposedCtx.log(TAG, "Map image id=" + activeImgId + " timed out after " + IMG_TIMEOUT_MS + "ms, resetting");
+            } else {
+                XposedCtx.log(TAG, "Preempting id=" + activeImgId + " (" + activeImgWhy + ") for " + why);
+            }
+            activeImgId = -1L;
+            activeImgStartedAt = 0L;
+            activeImgInFlight = 0;
+            pendingChunks.clear();
+        }
+
+        refreshWhenIdle = false;
         routeDirty = false;
         if (Math.abs(plan.mpp / lastView.mpp - 1.0) > 0.05) {
             lastZoomChangeAt = now;
@@ -1149,6 +1222,7 @@ final class NavigationBridge {
         MAP_PROTO.recordImageSent(anchor, now);
         activeImgId = imgId;
         activeImgStartedAt = now;
+        activeImgWhy = why;
 
         MAP_EXEC.execute(() -> {
             long t0 = System.currentTimeMillis();

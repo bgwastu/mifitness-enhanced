@@ -181,8 +181,8 @@ public class NavigationCoreTest {
         sp.recordImageSent(a, 1000L);
 
         assertEquals("", sp.shouldSendImage(lat0 + dLat(1), lng0, 0.0, 0.0, 1.0, false, false, "", 4000L, arrowY));
-        assertEquals("", sp.shouldSendImage(lat0 + dLat(6), lng0, 0.0, 5.0, 1.0, false, false, "", 4000L, arrowY));
-        assertEquals("progress", sp.shouldSendImage(lat0 + dLat(12), lng0, 0.0, 5.0, 1.0, false, false, "", 4000L, arrowY));
+        assertEquals("", sp.shouldSendImage(lat0 + dLat(18), lng0, 0.0, 5.0, 1.0, false, false, "", 4000L, arrowY));
+        assertEquals("progress", sp.shouldSendImage(lat0 + dLat(26), lng0, 0.0, 5.0, 1.0, false, false, "", 4000L, arrowY));
         assertEquals("turn", sp.shouldSendImage(lat0 + dLat(5), lng0, 40.0, 5.0, 1.0, false, false, "", 1400L, arrowY));
         assertEquals("", sp.shouldSendImage(lat0, lng0, 0.0, 0.0, 1.6, false, false, "", 1400L, arrowY));
         assertEquals("zoom", sp.shouldSendImage(lat0, lng0, 0.0, 0.0, 1.6, false, false, "", 2000L, arrowY));
