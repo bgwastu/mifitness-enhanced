@@ -218,6 +218,10 @@ public class SettingsActivity extends Activity {
                 new int[]{}
         };
         sw.setThumbTintList(new ColorStateList(states, new int[]{Color.WHITE, Color.WHITE}));
+        // The stock track is mostly transparent, which makes an active switch look disabled.
+        GradientDrawable track = roundRect(Color.WHITE, 99);
+        track.setSize(dp(48), dp(26));
+        sw.setTrackDrawable(track);
         sw.setTrackTintList(new ColorStateList(states, new int[]{pal.switchOn, pal.divider}));
         if (writable) {
             final XposedService target = svc;
