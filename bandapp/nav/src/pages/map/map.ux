@@ -70,8 +70,8 @@
 }
 .meArrow {
   position: absolute;
-  width: 44px;
-  height: 44px;
+  width: 56px;
+  height: 56px;
 }
 .clockPill {
   position: absolute;
@@ -469,9 +469,9 @@ export default {
     srcB: '',
     topA: -100,
     topB: -100,
-    meX: 84,
-    meY: 213,
-    meSrc: '/common/arrows_v3/d/me_000.png',
+    meX: 78,
+    meY: 207,
+    meSrc: '/common/arrows_v4/d/me_000.png',
     turnSrc: '/common/turn_w4/d/q.png',
     thenSrc: '',
     clock: clockText(),

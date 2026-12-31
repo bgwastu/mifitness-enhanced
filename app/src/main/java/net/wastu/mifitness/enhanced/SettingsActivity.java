@@ -188,10 +188,12 @@ public class SettingsActivity extends Activity {
 
         ImageButton refreshBtn = new ImageButton(this);
         refreshBtn.setContentDescription("Refresh");
-        refreshBtn.setImageResource(R.drawable.ic_refresh);
+        refreshBtn.setImageResource(android.R.drawable.ic_popup_sync);
         refreshBtn.setColorFilter(pal.text2);
         refreshBtn.setBackground(null);
-        refreshBtn.setScaleType(ImageView.ScaleType.CENTER);
+        refreshBtn.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        int pad = dp(12);
+        refreshBtn.setPadding(pad, pad, pad, pad);
         refreshBtn.setLayoutParams(new LinearLayout.LayoutParams(dp(48), dp(48)));
         refreshBtn.setOnClickListener(v -> {
             sErrorText = "";

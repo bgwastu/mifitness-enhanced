@@ -298,7 +298,7 @@ final class MapRenderer {
     private void drawRoute(Canvas c, AnchorMath.Anchor anchor, double[] flat,
                            double userLat, double userLng, Palette pal, float roadScale, List<RectF> reserved) {
         // Reserve puck box even if route is absent.
-        reserved.add(new RectF(anchor.rx - 24f, anchor.ry - 24f, anchor.rx + 24f, anchor.ry + 24f));
+        reserved.add(new RectF(anchor.rx - 30f, anchor.ry - 30f, anchor.rx + 30f, anchor.ry + 30f));
         if (flat == null || flat.length < 4) return;
         int n = flat.length / 2;
         AnchorMath.Point[] pts = new AnchorMath.Point[n];
@@ -322,27 +322,11 @@ final class MapRenderer {
         }
         boolean drawActive = rem > 10.0;
         if (drawActive) {
-            double skip = 6.0;
-            boolean started = false;
-            prevPt = proj;
+            // Start flush at proj: the 56 px white Google Maps disc sits cleanly on top of the route start.
+            active.moveTo((float) proj.x, (float) proj.y);
             for (int i = splitSeg + 1; i < n; i++) {
-                double seg = Math.hypot(pts[i].x - prevPt.x, pts[i].y - prevPt.y);
-                if (!started) {
-                    if (skip <= seg && seg > 1e-6) {
-                        double f = skip / seg;
-                        active.moveTo((float) (prevPt.x + (pts[i].x - prevPt.x) * f),
-                                (float) (prevPt.y + (pts[i].y - prevPt.y) * f));
-                        active.lineTo((float) pts[i].x, (float) pts[i].y);
-                        started = true;
-                    } else {
-                        skip -= seg;
-                    }
-                } else {
-                    active.lineTo((float) pts[i].x, (float) pts[i].y);
-                }
-                prevPt = pts[i];
+                active.lineTo((float) pts[i].x, (float) pts[i].y);
             }
-            if (!started) drawActive = false;
         }
 
         // Reserve boxes every 12 px along the projected active route segments.

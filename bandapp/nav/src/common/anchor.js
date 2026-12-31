@@ -8,7 +8,7 @@ export const ARROW_X_MIN = 28
 export const ARROW_X_MAX = 184
 export const NEW_Y_MARGIN = 20
 export const X_LIMIT = 60
-export const PUCK_PX = 44
+export const PUCK_PX = 56
 const RAD = Math.PI / 180
 
 export function layoutFor(rawH) {
@@ -75,7 +75,7 @@ export function arrowBox(x, y, top, size, dockTop) {
 export function arrowFile(angle, light) {
   const s = String((Math.round(normAngle(angle) / 15) % 24) * 15)
   const dir = light ? 'l' : 'd'
-  return '/common/arrows_v3/' + dir + '/me_' + ('000' + s).slice(-3) + '.png'
+  return '/common/arrows_v4/' + dir + '/me_' + ('000' + s).slice(-3) + '.png'
 }
 
 export function advance(lat, lng, brg, spd, dt) {
