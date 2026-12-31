@@ -35,6 +35,7 @@ final class MapRenderer {
         final int primary;
         final int routeCasing;
         final int routeCore;
+        final int routeTraveled;
         final int turnArrow;
         final int turnHalo;
         final int pin;
@@ -44,7 +45,7 @@ final class MapRenderer {
 
         Palette(int land, int park, int water, int grid,
                 int service, int minor, int tertiary, int secondary, int primary,
-                int routeCasing, int routeCore, int turnArrow, int turnHalo,
+                int routeCasing, int routeCore, int routeTraveled, int turnArrow, int turnHalo,
                 int pin, int pinDot, int label, int labelHalo) {
             this.land = land;
             this.park = park;
@@ -57,6 +58,7 @@ final class MapRenderer {
             this.primary = primary;
             this.routeCasing = routeCasing;
             this.routeCore = routeCore;
+            this.routeTraveled = routeTraveled;
             this.turnArrow = turnArrow;
             this.turnHalo = turnHalo;
             this.pin = pin;
@@ -69,13 +71,13 @@ final class MapRenderer {
     static final Palette DARK = new Palette(
             0xFF000000, 0xFF141414, 0xFF0D2130, 0xFF181818,
             0xFF424242, 0xFF5E5E5E, 0xFF6E6E6E, 0xFF7D7D7D, 0xFF8D8D8D,
-            0xFF000000, 0xFF4DA3FF, 0xFFFFFFFF, 0xFF000000,
+            0xFF000000, 0xFF4DA3FF, 0xFF707070, 0xFFFFFFFF, 0xFF000000,
             0xFFEA4335, 0xFFFFFFFF, 0xFFE6E8EB, 0xFF000000);
 
     static final Palette LIGHT = new Palette(
             0xFFF4F4F4, 0xFFE6EBE6, 0xFFBFD6E8, 0xFFE2E4E7,
             0xFFD4D4D4, 0xFFBDBDBD, 0xFFAEAEAE, 0xFF9F9F9F, 0xFF909090,
-            0xFFFFFFFF, 0xFF0B5FE0, 0xFFFFFFFF, 0xFF062E78,
+            0xFFFFFFFF, 0xFF0B5FE0, 0xFF808080, 0xFFFFFFFF, 0xFF062E78,
             0xFFD93025, 0xFFFFFFFF, 0xFF1C1E21, 0xFFFFFFFF);
 
     private static final int JPEG_QUALITY_HIGH = 34;
@@ -312,7 +314,27 @@ final class MapRenderer {
                 ? AnchorMath.project(anchor, info.projLat, info.projLng)
                 : pts[0];
 
-        // No travelled line: the road underneath stays clean instead of showing a dark cut.
+        float coreW = Math.max(12.0f, 15.0f * roadScale);
+
+        // Draw muted neutral trail behind the puck so the street just traveled stays visible (never blue).
+        if (splitSeg > 0 || (pts[0].x != proj.x || pts[0].y != proj.y)) {
+            Path done = new Path();
+            done.moveTo((float) pts[0].x, (float) pts[0].y);
+            for (int i = 1; i <= splitSeg && i < n; i++) {
+                done.lineTo((float) pts[i].x, (float) pts[i].y);
+            }
+            done.lineTo((float) proj.x, (float) proj.y);
+            float trailW = Math.max(8.0f, coreW - 4.0f);
+            strokePaint.setStrokeCap(Paint.Cap.BUTT);
+            strokePaint.setColor(pal.routeCasing);
+            strokePaint.setStrokeWidth(trailW + 4.0f);
+            c.drawPath(done, strokePaint);
+            strokePaint.setColor(pal.routeTraveled);
+            strokePaint.setStrokeWidth(trailW);
+            c.drawPath(done, strokePaint);
+            strokePaint.setStrokeCap(Paint.Cap.ROUND);
+        }
+
         Path active = new Path();
         double rem = 0.0;
         AnchorMath.Point prevPt = proj;
@@ -337,7 +359,6 @@ final class MapRenderer {
         }
 
         if (drawActive) {
-            float coreW = Math.max(12.0f, 15.0f * roadScale);
             strokePaint.setStrokeCap(Paint.Cap.BUTT);
             strokePaint.setColor(pal.routeCasing);
             strokePaint.setStrokeWidth(coreW + 5.0f);

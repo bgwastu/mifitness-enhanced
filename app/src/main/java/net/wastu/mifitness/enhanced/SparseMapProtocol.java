@@ -22,8 +22,8 @@ final class SparseMapProtocol {
     static final int RESET_IMAGE_LIMIT = 80;
     static final int RESET_MIN_TURN_METERS = 200;
 
-    // With the travelled line removed and a 56 px puck, 24 px progress redraws keep BLE idle for turns.
-    static final double PROGRESS_REDRAW_PX = 24.0;
+    // Keep redraw gap under the 23.5 px puck radius so blue never peeks behind the disc while turns stay clear.
+    static final double PROGRESS_REDRAW_PX = 20.0;
     private AnchorMath.Anchor lastAnchor;
     private long lastImageSentAt;
     private long turnExceedSince;
